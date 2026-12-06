@@ -1,0 +1,72 @@
+[
+  {
+    "q": 4,
+    "n": 4,
+    "s": 2,
+    "N": 256,
+    "M": 16,
+    "nnz": 1072,
+    "certified_ub": 6,
+    "dual_lp_ratio": 6.004573,
+    "safe_ratio": 6.004573,
+    "min_ball_weight": 2.66463588,
+    "total_weight": 16.0,
+    "elapsed_s": 0.02
+  },
+  {
+    "q": 4,
+    "n": 5,
+    "s": 2,
+    "N": 1024,
+    "M": 64,
+    "nnz": 6784,
+    "certified_ub": 13,
+    "dual_lp_ratio": 13.182073,
+    "safe_ratio": 13.182073,
+    "min_ball_weight": 4.855078724,
+    "total_weight": 64.0,
+    "elapsed_s": 0.05
+  },
+  {
+    "q": 4,
+    "n": 6,
+    "s": 2,
+    "N": 4096,
+    "M": 256,
+    "nnz": 39424,
+    "certified_ub": 33,
+    "dual_lp_ratio": 33.59359,
+    "safe_ratio": 33.59359,
+    "min_ball_weight": 7.620501483,
+    "total_weight": 256.0,
+    "elapsed_s": 0.34
+  },
+  {
+    "q": 4,
+    "n": 7,
+    "s": 2,
+    "N": 16384,
+    "M": 1024,
+    "nnz": 216064,
+    "certified_ub": 88,
+    "dual_lp_ratio": 88.012659,
+    "safe_ratio": 88.012659,
+    "min_ball_weight": 11.634689894,
+    "total_weight": 1024.0,
+    "elapsed_s": 1.9
+  },
+  {
+    "q": 4,
+    "n": 8,
+    "s": 2,
+    "N": 65536,
+    "M": 4096,
+    "nnz": 1134592,
+    "certified_ub": 252,
+    "dual_lp_ratio": 252.323963,
+    "safe_ratio": 252.323963,
+    "min_ball_weight": 16.2330995,
+    "total_weight": 4096.0,
+    "elapsed_s": 6.17
+  }
+]

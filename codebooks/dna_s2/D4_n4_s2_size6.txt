@@ -1,0 +1,7 @@
+# q=4 n=4 s=2 size=6 total_d2_vol=16 time=1.20s tag=SYM_Z2
+AAAA
+CCCC
+CGAT
+GGGG
+TAGC
+TTTT
