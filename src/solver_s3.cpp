@@ -21,6 +21,16 @@
 
 namespace fs = std::filesystem;
 
+#ifdef HYPERDEL_SUB32
+using SubId = uint32_t;
+static constexpr int MAX_N_S3 = 20;
+static constexpr uint32_t MAX_M_S3 = 262144u;
+#else
+using SubId = uint16_t;
+static constexpr int MAX_N_S3 = 19;
+static constexpr uint32_t MAX_M_S3 = 65536u;
+#endif
+
 static inline uint32_t del1(uint32_t x, int p) {
     return ((x >> (p + 1)) << p) | (x & ((1u << p) - 1u));
 }
@@ -53,22 +63,22 @@ struct HyperGraph {
     std::vector<uint32_t> deg;
 
     std::vector<uint32_t> d3_off;
-    std::vector<uint16_t> d3_data;
+    std::vector<SubId> d3_data;
 
     std::vector<uint32_t> inv_off;
     std::vector<uint32_t> inv_data;
 
-    inline const uint16_t* d3_begin(uint32_t u) const { return d3_data.data() + d3_off[u]; }
-    inline const uint16_t* d3_end(uint32_t u) const { return d3_data.data() + d3_off[u + 1]; }
-    inline const uint32_t* inv_begin(uint16_t y) const { return inv_data.data() + inv_off[y]; }
-    inline const uint32_t* inv_end(uint16_t y) const { return inv_data.data() + inv_off[y + 1]; }
+    inline const SubId* d3_begin(uint32_t u) const { return d3_data.data() + d3_off[u]; }
+    inline const SubId* d3_end(uint32_t u) const { return d3_data.data() + d3_off[u + 1]; }
+    inline const uint32_t* inv_begin(SubId y) const { return inv_data.data() + inv_off[y]; }
+    inline const uint32_t* inv_end(SubId y) const { return inv_data.data() + inv_off[y + 1]; }
 
     inline bool are_adj(uint32_t u, uint32_t v) const {
         if (u == v) return false;
-        const uint16_t* a = d3_begin(u);
-        const uint16_t* a_end = d3_end(u);
-        const uint16_t* b = d3_begin(v);
-        const uint16_t* b_end = d3_end(v);
+        const SubId* a = d3_begin(u);
+        const SubId* a_end = d3_end(u);
+        const SubId* b = d3_begin(v);
+        const SubId* b_end = d3_end(v);
         while (a < a_end && b < b_end) {
             if (*a == *b) return true;
             if (*a < *b) ++a;
@@ -78,10 +88,10 @@ struct HyperGraph {
     }
 
     void build_inv_and_deg(int threads) {
-        assert(M > 0 && M <= 65536);
+        assert(M > 0 && M <= MAX_M_S3);
         std::vector<uint32_t> inv_cnt(M, 0);
         for (uint32_t x = 0; x < N; ++x) {
-            for (const uint16_t* it = d3_begin(x); it != d3_end(x); ++it) {
+            for (const SubId* it = d3_begin(x); it != d3_end(x); ++it) {
                 inv_cnt[*it]++;
             }
         }
@@ -93,7 +103,7 @@ struct HyperGraph {
         inv_data.resize(inv_off[M]);
         std::vector<uint32_t> cur(inv_off.begin(), inv_off.begin() + M);
         for (uint32_t x = 0; x < N; ++x) {
-            for (const uint16_t* it = d3_begin(x); it != d3_end(x); ++it) {
+            for (const SubId* it = d3_begin(x); it != d3_end(x); ++it) {
                 inv_data[cur[*it]++] = x;
             }
         }
@@ -109,7 +119,7 @@ struct HyperGraph {
                 if (stamp == 0) { std::fill(seen.begin(), seen.end(), 0); stamp = 1; }
                 seen[x] = stamp;
                 uint32_t d = 0;
-                for (const uint16_t* it = d3_begin(x); it != d3_end(x); ++it) {
+                for (const SubId* it = d3_begin(x); it != d3_end(x); ++it) {
                     const uint32_t* ib = inv_begin(*it);
                     const uint32_t* ie = inv_end(*it);
                     for (const uint32_t* p = ib; p != ie; ++p) {
@@ -126,14 +136,14 @@ struct HyperGraph {
     }
 };
 
-static inline void compute_d3(uint32_t x, int n, std::vector<uint16_t>& out) {
+static inline void compute_d3(uint32_t x, int n, std::vector<SubId>& out) {
     out.clear();
     for (int k = 2; k < n; ++k) {
         uint32_t x1 = del1(x, k);
         for (int j = 1; j < k; ++j) {
             uint32_t x2 = del1(x1, j);
             for (int i = 0; i < j; ++i) {
-                out.push_back(static_cast<uint16_t>(del1(x2, i)));
+                out.push_back(static_cast<SubId>(del1(x2, i)));
             }
         }
     }
@@ -142,7 +152,7 @@ static inline void compute_d3(uint32_t x, int n, std::vector<uint16_t>& out) {
 }
 
 static HyperGraph build_full_hypergraph(int n, int threads) {
-    assert(n >= 6 && n <= 19);
+    assert(n >= 6 && n <= MAX_N_S3);
     auto t0 = std::chrono::steady_clock::now();
 
     HyperGraph g;
@@ -154,7 +164,7 @@ static HyperGraph build_full_hypergraph(int n, int threads) {
 
     g.wt.resize(g.N);
     g.d3_size.resize(g.N);
-    std::vector<std::vector<uint16_t>> d3_tmp(g.N);
+    std::vector<std::vector<SubId>> d3_tmp(g.N);
     const size_t res_cap = std::min<size_t>(
         static_cast<size_t>(n) * (n - 1) * (n - 2) / 6, 160);
 
@@ -171,9 +181,9 @@ static HyperGraph build_full_hypergraph(int n, int threads) {
     for (uint32_t x = 0; x < g.N; ++x) g.d3_off[x + 1] = g.d3_off[x] + g.d3_size[x];
     g.d3_data.resize(g.d3_off[g.N]);
     for (uint32_t x = 0; x < g.N; ++x) {
-        std::memcpy(g.d3_data.data() + g.d3_off[x], d3_tmp[x].data(), g.d3_size[x] * sizeof(uint16_t));
+        std::memcpy(g.d3_data.data() + g.d3_off[x], d3_tmp[x].data(), g.d3_size[x] * sizeof(SubId));
     }
-    std::vector<std::vector<uint16_t>>().swap(d3_tmp);
+    std::vector<std::vector<SubId>>().swap(d3_tmp);
 
     g.build_inv_and_deg(threads);
 
@@ -205,13 +215,13 @@ static HyperGraph build_full_hypergraph(int n, int threads) {
 }
 
 static HyperGraph build_comp_quotient(int n, int threads, std::vector<uint32_t>& orig_x) {
-    assert(n >= 6 && n <= 19);
+    assert(n >= 6 && n <= MAX_N_S3);
     auto t0 = std::chrono::steady_clock::now();
     const uint32_t half_N = 1u << (n - 1);
     const uint32_t ymask = (1u << (n - 3)) - 1u;
 
     std::vector<uint8_t> keep(half_N, 0);
-    std::vector<std::vector<uint16_t>> cy_tmp(half_N);
+    std::vector<std::vector<SubId>> cy_tmp(half_N);
     const size_t res_cap = std::min<size_t>(
         static_cast<size_t>(n) * (n - 1) * (n - 2) / 6, 160);
 
@@ -220,8 +230,8 @@ static HyperGraph build_comp_quotient(int n, int threads, std::vector<uint32_t>&
         auto& cy = cy_tmp[x];
         cy.reserve(res_cap);
         compute_d3(x, n, cy);
-        for (uint16_t& y : cy) {
-            uint16_t yc = static_cast<uint16_t>(y ^ ymask);
+        for (SubId& y : cy) {
+            SubId yc = static_cast<SubId>(y ^ ymask);
             if (yc < y) y = yc;
         }
         std::sort(cy.begin(), cy.end());
@@ -230,7 +240,7 @@ static HyperGraph build_comp_quotient(int n, int threads, std::vector<uint32_t>&
             if (cy[i] == cy[i - 1]) { dup = true; break; }
         }
         if (!dup) keep[x] = 1;
-        else std::vector<uint16_t>().swap(cy);
+        else std::vector<SubId>().swap(cy);
     }
 
     HyperGraph h;
@@ -256,9 +266,9 @@ static HyperGraph build_comp_quotient(int n, int threads, std::vector<uint32_t>&
     h.d3_data.resize(total_d3);
     for (uint32_t oid = 0; oid < h.N; ++oid) {
         uint32_t x = orig_x[oid];
-        std::memcpy(h.d3_data.data() + h.d3_off[oid], cy_tmp[x].data(), h.d3_size[oid] * sizeof(uint16_t));
+        std::memcpy(h.d3_data.data() + h.d3_off[oid], cy_tmp[x].data(), h.d3_size[oid] * sizeof(SubId));
     }
-    std::vector<std::vector<uint16_t>>().swap(cy_tmp);
+    std::vector<std::vector<SubId>>().swap(cy_tmp);
 
     if (h.N > 0) h.build_inv_and_deg(threads);
     auto t1 = std::chrono::steady_clock::now();
@@ -271,7 +281,7 @@ static HyperGraph build_comp_quotient(int n, int threads, std::vector<uint32_t>&
 }
 
 static HyperGraph build_v4_quotient(int n, int threads, std::vector<std::vector<uint32_t>>& orbit_members) {
-    assert(n >= 6 && n <= 19);
+    assert(n >= 6 && n <= MAX_N_S3);
     auto t0 = std::chrono::steady_clock::now();
     const uint32_t full_N = 1u << n;
     const uint32_t xmask = full_N - 1u;
@@ -291,11 +301,11 @@ static HyperGraph build_v4_quotient(int n, int threads, std::vector<std::vector<
 
     const uint32_t C = static_cast<uint32_t>(cand_x.size());
     std::vector<uint8_t> keep(C, 0);
-    std::vector<std::vector<uint16_t>> vy_tmp(C);
+    std::vector<std::vector<SubId>> vy_tmp(C);
 
     #pragma omp parallel num_threads(threads)
     {
-        std::vector<uint16_t> s0, s1, s2, s3, merged;
+        std::vector<SubId> s0, s1, s2, s3, merged;
         #pragma omp for schedule(dynamic, 256)
         for (uint32_t idx = 0; idx < C; ++idx) {
             uint32_t x0 = cand_x[idx];
@@ -326,7 +336,7 @@ static HyperGraph build_v4_quotient(int n, int threads, std::vector<std::vector<
                 uint32_t cy = y ^ ymask;
                 uint32_t ry = reverse_bits_n(y, n - 3);
                 uint32_t cry = ry ^ ymask;
-                vy[i] = static_cast<uint16_t>(std::min({y, cy, ry, cry}));
+                vy[i] = static_cast<SubId>(std::min({y, cy, ry, cry}));
             }
             std::sort(vy.begin(), vy.end());
             vy.erase(std::unique(vy.begin(), vy.end()), vy.end());
@@ -339,13 +349,13 @@ static HyperGraph build_v4_quotient(int n, int threads, std::vector<std::vector<
     uint32_t M_Q = 0;
     for (uint32_t idx = 0; idx < C; ++idx) {
         if (!keep[idx]) continue;
-        for (uint16_t& y : vy_tmp[idx]) {
+        for (SubId& y : vy_tmp[idx]) {
             if (y_remap[y] == -1) y_remap[y] = static_cast<int32_t>(M_Q++);
-            y = static_cast<uint16_t>(y_remap[y]);
+            y = static_cast<SubId>(y_remap[y]);
         }
         std::sort(vy_tmp[idx].begin(), vy_tmp[idx].end());
     }
-    assert(M_Q <= 65536);
+    assert(M_Q <= MAX_M_S3);
 
     HyperGraph q;
     q.n = n;
@@ -376,10 +386,10 @@ static HyperGraph build_v4_quotient(int n, int threads, std::vector<std::vector<
     uint32_t oid = 0;
     for (uint32_t idx = 0; idx < C; ++idx) {
         if (!keep[idx]) continue;
-        std::memcpy(q.d3_data.data() + q.d3_off[oid], vy_tmp[idx].data(), q.d3_size[oid] * sizeof(uint16_t));
+        std::memcpy(q.d3_data.data() + q.d3_off[oid], vy_tmp[idx].data(), q.d3_size[oid] * sizeof(SubId));
         oid++;
     }
-    std::vector<std::vector<uint16_t>>().swap(vy_tmp);
+    std::vector<std::vector<SubId>>().swap(vy_tmp);
 
     if (q.N > 0) q.build_inv_and_deg(threads);
     auto t1 = std::chrono::steady_clock::now();
@@ -422,7 +432,7 @@ struct ExactSubMISSolver {
     std::vector<BitSet> comp_bits;
 
     std::vector<int32_t> head;
-    std::vector<uint16_t> touched_y;
+    std::vector<SubId> touched_y;
     std::vector<int32_t> node_next;
     std::vector<uint16_t> node_idx;
 
@@ -456,8 +466,8 @@ struct ExactSubMISSolver {
 
         for (int i = 0; i < sz; ++i) {
             uint32_t u = F[i];
-            for (const uint16_t* it = g.d3_begin(u); it != g.d3_end(u); ++it) {
-                uint16_t y = *it;
+            for (const SubId* it = g.d3_begin(u); it != g.d3_end(u); ++it) {
+                SubId y = *it;
                 int32_t h = head[y];
                 if (h == -1) touched_y.push_back(y);
                 for (int32_t e = h; e != -1; e = node_next[e]) {
@@ -471,7 +481,7 @@ struct ExactSubMISSolver {
                 head[y] = new_e;
             }
         }
-        for (uint16_t y : touched_y) head[y] = -1;
+        for (SubId y : touched_y) head[y] = -1;
     }
 
     bool solve(const HyperGraph& g,
@@ -619,6 +629,8 @@ struct GlobalPool {
     const HyperGraph& g;
     std::string out_dir;
     std::chrono::steady_clock::time_point t_start;
+    size_t orbit_mult = 1;
+    std::atomic<size_t>* ext_best = nullptr;
     std::mutex mtx;
 
     size_t best_size = 0;
@@ -627,14 +639,15 @@ struct GlobalPool {
     std::vector<Solution> elites;
     static constexpr size_t MAX_ELITES = 64;
 
-    GlobalPool(const HyperGraph& graph, const std::string& dir, std::chrono::steady_clock::time_point ts)
-        : g(graph), out_dir(dir), t_start(ts) {}
+    GlobalPool(const HyperGraph& graph, const std::string& dir, std::chrono::steady_clock::time_point ts,
+               size_t mult = 1, std::atomic<size_t>* global_best = nullptr)
+        : g(graph), out_dir(dir), t_start(ts), orbit_mult(mult), ext_best(global_best) {}
 
     bool verify_hyper_is(const std::vector<uint32_t>& S) const {
         std::vector<uint8_t> used(g.M, 0);
         for (uint32_t u : S) {
             if (u >= g.N) return false;
-            for (const uint16_t* it = g.d3_begin(u); it != g.d3_end(u); ++it) {
+            for (const SubId* it = g.d3_begin(u); it != g.d3_end(u); ++it) {
                 if (used[*it]) return false;
                 used[*it] = 1;
             }
@@ -661,7 +674,37 @@ struct GlobalPool {
             best_size = S.size();
             best_vol = vol;
             if (new_best_size) best_size_atomic.store(best_size, std::memory_order_relaxed);
-            if (write_files) write_best_unlocked(S, vol, dt, worker_id, tag, new_best_size);
+            if (write_files) {
+                bool log_line = new_best_size;
+                if (ext_best != nullptr && new_best_size) {
+                    size_t prev = ext_best->load(std::memory_order_relaxed);
+                    log_line = false;
+                    while (S.size() > prev) {
+                        if (ext_best->compare_exchange_weak(prev, S.size(), std::memory_order_relaxed)) {
+                            log_line = true;
+                            break;
+                        }
+                    }
+                }
+                write_best_unlocked(S, vol, dt, worker_id, tag, log_line);
+            } else if (ext_best != nullptr && new_best_size) {
+                size_t full_sz = S.size() * orbit_mult;
+                size_t prev = ext_best->load(std::memory_order_relaxed);
+                bool improved = false;
+                while (full_sz > prev) {
+                    if (ext_best->compare_exchange_weak(prev, full_sz, std::memory_order_relaxed)) {
+                        improved = true;
+                        break;
+                    }
+                }
+                if (improved) {
+                    std::cout << std::fixed << std::setprecision(2)
+                              << "[NEW BEST] t=" << dt << "s n=" << g.n << " s=3 size=" << full_sz
+                              << " total_d3=" << (vol * orbit_mult)
+                              << " avg_d3=" << (static_cast<double>(vol) / S.size())
+                              << " worker=" << worker_id << " (" << tag << ")\n" << std::flush;
+                }
+            }
         }
 
         if (elites.size() < MAX_ELITES || S.size() > elites.back().codewords.size() ||
@@ -817,7 +860,7 @@ struct HyperWorker {
         pos_in_I[u] = static_cast<int32_t>(I_list.size());
         I_list.push_back(u);
 
-        for (const uint16_t* it = g.d3_begin(u); it != g.d3_end(u); ++it) {
+        for (const SubId* it = g.d3_begin(u); it != g.d3_end(u); ++it) {
             assert(owner[*it] == -1);
             owner[*it] = static_cast<int32_t>(u);
         }
@@ -826,7 +869,7 @@ struct HyperWorker {
         if (stamp == 0) { std::fill(seen.begin(), seen.end(), 0); stamp = 1; }
         seen[u] = stamp;
 
-        for (const uint16_t* it = g.d3_begin(u); it != g.d3_end(u); ++it) {
+        for (const SubId* it = g.d3_begin(u); it != g.d3_end(u); ++it) {
             const uint32_t* ib = g.inv_begin(*it);
             const uint32_t* ie = g.inv_end(*it);
             for (const uint32_t* p = ib; p != ie; ++p) {
@@ -860,7 +903,7 @@ struct HyperWorker {
         in_I[u] = 0;
         list_add(free_list, free_pos, u);
 
-        for (const uint16_t* it = g.d3_begin(u); it != g.d3_end(u); ++it) {
+        for (const SubId* it = g.d3_begin(u); it != g.d3_end(u); ++it) {
             assert(owner[*it] == static_cast<int32_t>(u));
             owner[*it] = -1;
         }
@@ -869,7 +912,7 @@ struct HyperWorker {
         if (stamp == 0) { std::fill(seen.begin(), seen.end(), 0); stamp = 1; }
         seen[u] = stamp;
 
-        for (const uint16_t* it = g.d3_begin(u); it != g.d3_end(u); ++it) {
+        for (const SubId* it = g.d3_begin(u); it != g.d3_end(u); ++it) {
             const uint32_t* ib = g.inv_begin(*it);
             const uint32_t* ie = g.inv_end(*it);
             for (const uint32_t* ptr = ib; ptr != ie; ++ptr) {
@@ -896,7 +939,7 @@ struct HyperWorker {
     void force_add_v(uint32_t v, uint64_t tabu_tenure = 0) {
         if (in_I[v]) return;
         std::vector<uint32_t> blockers;
-        for (const uint16_t* it = g.d3_begin(v); it != g.d3_end(v); ++it) {
+        for (const SubId* it = g.d3_begin(v); it != g.d3_end(v); ++it) {
             int32_t u = owner[*it];
             if (u >= 0) blockers.push_back(static_cast<uint32_t>(u));
         }
@@ -917,7 +960,7 @@ struct HyperWorker {
 
     inline double dual_cost(uint32_t v) const {
         double s = 0.0;
-        for (const uint16_t* it = g.d3_begin(v); it != g.d3_end(v); ++it) s += lam[*it];
+        for (const SubId* it = g.d3_begin(v); it != g.d3_end(v); ++it) s += lam[*it];
         return s;
     }
 
@@ -929,7 +972,7 @@ struct HyperWorker {
         }
         for (uint32_t v : t2_list) {
             int32_t b0 = -1, b1 = -1;
-            for (const uint16_t* it = g.d3_begin(v); it != g.d3_end(v); ++it) {
+            for (const SubId* it = g.d3_begin(v); it != g.d3_end(v); ++it) {
                 int32_t u = owner[*it];
                 if (u >= 0) {
                     if (b0 == -1) b0 = u;
@@ -943,7 +986,7 @@ struct HyperWorker {
             if (blk_cnt[i] == 0) continue;
             float mult = 1.0f + 0.015f * static_cast<float>(std::min<uint32_t>(blk_cnt[i], 10));
             uint32_t u = I_list[i];
-            for (const uint16_t* it = g.d3_begin(u); it != g.d3_end(u); ++it) {
+            for (const SubId* it = g.d3_begin(u); it != g.d3_end(u); ++it) {
                 float nv = lam[*it] * mult;
                 if (nv > 40.0f) nv = 40.0f;
                 lam[*it] = nv;
@@ -1067,7 +1110,7 @@ struct HyperWorker {
 
         for (uint32_t v : t2_list) {
             int32_t u0 = -1, u1 = -1;
-            for (const uint16_t* it = g.d3_begin(v); it != g.d3_end(v); ++it) {
+            for (const SubId* it = g.d3_begin(v); it != g.d3_end(v); ++it) {
                 int32_t u = owner[*it];
                 if (u >= 0) {
                     if (u0 == -1) u0 = u;
@@ -1179,7 +1222,7 @@ struct HyperWorker {
         link_w.assign(K * K, 0);
         for (uint32_t v : t2_list) {
             int32_t u0 = -1, u1 = -1;
-            for (const uint16_t* it = g.d3_begin(v); it != g.d3_end(v); ++it) {
+            for (const SubId* it = g.d3_begin(v); it != g.d3_end(v); ++it) {
                 int32_t u = owner[*it];
                 if (u >= 0) {
                     if (u0 == -1) u0 = u;
@@ -1208,7 +1251,7 @@ struct HyperWorker {
                 for (uint32_t u : I_list) {
                     if (g.wt[u] >= w_lo && g.wt[u] <= w_hi) cluster.push_back(u);
                 }
-                if (cluster.size() < 3 || cluster.size() >= K) {
+                if (cluster.size() < 3 || static_cast<int>(cluster.size()) > max_m || cluster.size() >= K) {
                     cluster.clear();
                     mode = 0;
                 }
@@ -1247,27 +1290,14 @@ struct HyperWorker {
 
             for (uint32_t u : cluster) rem_v(u);
             F = free_list;
+            if (F.size() > 256) {
+                for (uint32_t u : cluster) add_v(u);
+                continue;
+            }
             lns_calls++;
             lns_F_sum += F.size();
 
-            if (F.size() > ExactSubMISSolver::MAX_V) {
-                std::vector<uint8_t> is_orig(N, 0);
-                for (uint32_t u : cluster) is_orig[u] = 1;
-                std::vector<uint32_t> trimmed = cluster;
-                std::vector<uint32_t> rest;
-                rest.reserve(F.size());
-                for (uint32_t v : F) if (!is_orig[v]) rest.push_back(v);
-                std::sort(rest.begin(), rest.end(), [&](uint32_t a, uint32_t b) {
-                    if (g.deg[a] != g.deg[b]) return g.deg[a] < g.deg[b];
-                    return g.d3_size[a] < g.d3_size[b];
-                });
-                size_t keep = ExactSubMISSolver::MAX_V - trimmed.size();
-                if (rest.size() > keep) rest.resize(keep);
-                trimmed.insert(trimmed.end(), rest.begin(), rest.end());
-                F = std::move(trimmed);
-            }
-
-            if (sub_mis.solve(g, F, actual_m + 1, 150000, S, &rng)) {
+            if (sub_mis.solve(g, F, actual_m + 1, 25000, S, &rng)) {
                 for (uint32_t v : S) { add_v(v); freq[v]++; }
                 fill_free();
                 return true;
@@ -1352,8 +1382,8 @@ struct HyperWorker {
             sub_mis.node_next.clear();
             sub_mis.node_idx.clear();
             for (int i = 0; i < na; ++i) {
-                for (const uint16_t* it = g.d3_begin(A[i]); it != g.d3_end(A[i]); ++it) {
-                    uint16_t y = *it;
+                for (const SubId* it = g.d3_begin(A[i]); it != g.d3_end(A[i]); ++it) {
+                    SubId y = *it;
                     int32_t h = sub_mis.head[y];
                     if (h == -1) sub_mis.touched_y.push_back(y);
                     int32_t ne = static_cast<int32_t>(sub_mis.node_next.size());
@@ -1365,7 +1395,7 @@ struct HyperWorker {
             std::vector<std::vector<int>> bip(na);
             std::vector<int> seen_a(na, -1);
             for (int j = 0; j < nb; ++j) {
-                for (const uint16_t* it = g.d3_begin(B[j]); it != g.d3_end(B[j]); ++it) {
+                for (const SubId* it = g.d3_begin(B[j]); it != g.d3_end(B[j]); ++it) {
                     for (int32_t e = sub_mis.head[*it]; e != -1; e = sub_mis.node_next[e]) {
                         int i = sub_mis.node_idx[e];
                         if (seen_a[i] != j) {
@@ -1375,7 +1405,7 @@ struct HyperWorker {
                     }
                 }
             }
-            for (uint16_t y : sub_mis.touched_y) sub_mis.head[y] = -1;
+            for (SubId y : sub_mis.touched_y) sub_mis.head[y] = -1;
 
             std::vector<int> match_b(nb, -1), match_a(na, -1);
             std::vector<uint8_t> vis(nb, 0);
@@ -1433,9 +1463,9 @@ struct HyperWorker {
         for (uint32_t v : IB) if (g.wt[v] >= c + 4) base.push_back(v);
 
         load_set(base);
-        if (free_list.size() >= 2 && free_list.size() <= 450) {
+        if (free_list.size() >= 2 && free_list.size() <= 200) {
             std::vector<uint32_t> F = free_list, S;
-            if (sub_mis.solve(g, F, 0, 200000, S, &rng)) {
+            if (sub_mis.solve(g, F, 0, 25000, S, &rng)) {
                 for (uint32_t v : S) { add_v(v); freq[v]++; }
             }
         }
@@ -1446,12 +1476,14 @@ struct HyperWorker {
 static std::vector<std::vector<uint32_t>> run_quotient_phase(
     const HyperGraph& qg, double budget_s, int threads,
     int plateau_steps, int lns_rounds, int min_m, int max_m, const char* tag,
-    bool use_xover = true, uint64_t seed_offset = 0) {
+    bool use_xover, uint64_t seed_offset,
+    std::chrono::steady_clock::time_point t_start,
+    size_t orbit_mult, std::atomic<size_t>* global_best) {
 
     std::vector<std::vector<uint32_t>> top_sols;
     if (qg.N == 0 || budget_s < 0.2) return top_sols;
 
-    GlobalPool qpool(qg, "", std::chrono::steady_clock::now());
+    GlobalPool qpool(qg, "", t_start, orbit_mult, global_best);
     auto t_end = std::chrono::steady_clock::now() + std::chrono::duration<double>(budget_s);
     std::atomic<uint64_t> cycles{0};
 
@@ -1576,6 +1608,7 @@ int main(int argc, char** argv) {
               << " mode=" << mode << " seed_offset=" << seed_offset << " ===\n" << std::flush;
 
     auto t_start = std::chrono::steady_clock::now();
+    std::atomic<size_t> global_best_full{0};
 
     double b_v4 = 0.0, b_comp = 0.0;
     if (use_sym) {
@@ -1599,9 +1632,10 @@ int main(int argc, char** argv) {
         {
             std::vector<std::vector<uint32_t>> orb_members;
             HyperGraph qv4 = build_v4_quotient(n, threads, orb_members);
-            int v4_lns = use_lns ? 10 : 0;
+            int v4_lns = use_lns ? 6 : 0;
             int v4_max_m = (n >= 19) ? 6 : 9;
-            auto sols = run_quotient_phase(qv4, b_v4, threads, 25, v4_lns, 3, v4_max_m, "SYM_V4", use_xover, seed_offset);
+            auto sols = run_quotient_phase(qv4, b_v4, threads, 25, v4_lns, 3, v4_max_m, "SYM_V4",
+                                           use_xover, seed_offset, t_start, 4, &global_best_full);
             for (const auto& s : sols) {
                 std::vector<uint32_t> full;
                 full.reserve(s.size() * 4);
@@ -1617,9 +1651,10 @@ int main(int argc, char** argv) {
             std::vector<uint32_t> orig_x;
             HyperGraph hcomp = build_comp_quotient(n, threads, orig_x);
             const uint32_t xmask = (1u << n) - 1u;
-            int comp_lns = use_lns ? 12 : 0;
+            int comp_lns = use_lns ? 6 : 0;
             int comp_max_m = (n >= 19) ? 6 : ((n >= 17) ? 7 : 9);
-            auto sols = run_quotient_phase(hcomp, b_comp, threads, 35, comp_lns, 3, comp_max_m, "SYM_COMP", use_xover, seed_offset);
+            auto sols = run_quotient_phase(hcomp, b_comp, threads, 35, comp_lns, 3, comp_max_m, "SYM_COMP",
+                                           use_xover, seed_offset, t_start, 2, &global_best_full);
             for (const auto& s : sols) {
                 std::vector<uint32_t> full;
                 full.reserve(s.size() * 2);
@@ -1635,7 +1670,7 @@ int main(int argc, char** argv) {
 
     // Phase 2: Full Asymmetric HyperGraph
     HyperGraph g = build_full_hypergraph(n, threads);
-    GlobalPool pool(g, out_dir, t_start);
+    GlobalPool pool(g, out_dir, t_start, 1, &global_best_full);
 
     load_seeds_from_dir(g, pool, seed_dir);
     for (auto& s : phase1_candidates) pool.submit(std::move(s), 0, "SYM_V4", true);
@@ -1651,7 +1686,7 @@ int main(int argc, char** argv) {
     std::atomic<uint64_t> total_lns_F{0};
 
     const int plateau_steps = (n <= 12) ? 25 : 35;
-    const int lns_rounds = use_lns ? ((n <= 12) ? 10 : 14) : 0;
+    const int lns_rounds = use_lns ? 6 : 0;
     const int min_m = 3;
     const int max_m = (n >= 19) ? 5 : ((n >= 17) ? 6 : 8);
 

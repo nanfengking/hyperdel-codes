@@ -7,6 +7,7 @@ VERIFIER="$ROOT_DIR/scripts/verify_del.py"
 count=0
 verify_dir() {
     local dir="$1"
+    shift
     if [[ ! -d "$dir" ]]; then
         return 0
     fi
@@ -22,7 +23,7 @@ verify_dir() {
             local s="${BASH_REMATCH[3]}"
             local expected_sz="${BASH_REMATCH[4]}"
             local out
-            out="$(python3 "$VERIFIER" "$q" "$n" "$s" "$f")"
+            out="$(python3 "$VERIFIER" "$q" "$n" "$s" "$f" "$@")"
             echo "$out"
             if [[ "$out" != *"size=${expected_sz} "* ]] || [[ "$out" != *"VERIFIED OK"* ]]; then
                 echo "ERROR: verification mismatch for $f" >&2
@@ -39,6 +40,8 @@ echo "=== Verifying Binary 3-Deletion Codebooks D_2(n, 3) ==="
 verify_dir "$ROOT_DIR/codebooks/binary_s3"
 echo "=== Verifying Quaternary DNA 2-Deletion Codebooks D_4(n, 2) ==="
 verify_dir "$ROOT_DIR/codebooks/dna_s2"
+echo "=== Verifying Biologically Constrained DNA 2-Deletion Codebooks D_4^bio(n, 2) ==="
+verify_dir "$ROOT_DIR/codebooks/dna_bio_s2" --max-run 2 --gc-balanced
 echo "=== Verifying Binary 2-Deletion Codebooks D_2(n, 2) ==="
 verify_dir "$ROOT_DIR/codebooks/binary_s2"
 

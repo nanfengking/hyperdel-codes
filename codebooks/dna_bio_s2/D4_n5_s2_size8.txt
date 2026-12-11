@@ -1,0 +1,9 @@
+# q=4 n=5 s=2 size=8 total_d2_vol=48 time=5.71s tag=SYM_WC_BIO
+AAGTG
+ACCTC
+CCAGA
+CTTGT
+GAACA
+GGTCT
+TGGAG
+TTCAC

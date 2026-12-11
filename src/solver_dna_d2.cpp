@@ -55,6 +55,24 @@ static inline uint32_t make_s2_mask(int len) {
     return m;
 }
 
+static inline bool is_bio_dna(uint32_t x, int n) {
+    int gc = 0;
+    uint32_t prev = 4u;
+    int run = 0;
+    for (int i = 0; i < n; ++i) {
+        uint32_t d = (x >> (2 * i)) & 3u;
+        if (d == 1u || d == 2u) gc++;
+        if (d == prev) {
+            run++;
+            if (run > 2) return false;
+        } else {
+            prev = d;
+            run = 1;
+        }
+    }
+    return gc >= (n / 2) && gc <= ((n + 1) / 2);
+}
+
 static std::string to_dna(uint32_t x, int n) {
     static constexpr char ALPH[4] = {'A', 'C', 'G', 'T'};
     std::string s(n, 'A');
@@ -71,6 +89,8 @@ struct HyperGraph {
     bool has_wt = false;
     bool folded_wt = false;
 
+    std::vector<uint32_t> orig_x;
+    std::vector<int32_t> word_to_vid;
     std::vector<uint8_t> wt;
     std::vector<uint16_t> d2_size;
     std::vector<uint32_t> deg;
@@ -161,47 +181,63 @@ static inline void compute_d2_q4(uint32_t x, int n, std::vector<uint16_t>& out) 
     out.erase(std::unique(out.begin(), out.end()), out.end());
 }
 
-static HyperGraph build_full_hypergraph(int n, int threads) {
-    assert(n >= 4 && n <= 8);
+static HyperGraph build_full_hypergraph(int n, int threads, bool bio_filter = false) {
+    assert(n >= 4 && n <= 9);
     auto t0 = std::chrono::steady_clock::now();
 
+    const uint32_t total_N = 1u << (2 * n);
     HyperGraph g;
     g.n = n;
-    g.N = 1u << (2 * n);
     g.M = 1u << (2 * (n - 2));
     g.has_wt = false;
     g.folded_wt = false;
+
+    if (bio_filter) {
+        g.word_to_vid.assign(total_N, -1);
+        for (uint32_t x = 0; x < total_N; ++x) {
+            if (is_bio_dna(x, n)) {
+                g.word_to_vid[x] = static_cast<int32_t>(g.orig_x.size());
+                g.orig_x.push_back(x);
+            }
+        }
+        g.N = static_cast<uint32_t>(g.orig_x.size());
+    } else {
+        g.N = total_N;
+    }
 
     g.d2_size.resize(g.N);
     std::vector<std::vector<uint16_t>> d2_tmp(g.N);
 
     #pragma omp parallel for num_threads(threads) schedule(dynamic, 512)
-    for (uint32_t x = 0; x < g.N; ++x) {
-        d2_tmp[x].reserve(static_cast<size_t>(n) * (n - 1) / 2);
-        compute_d2_q4(x, n, d2_tmp[x]);
-        g.d2_size[x] = static_cast<uint16_t>(d2_tmp[x].size());
+    for (uint32_t vid = 0; vid < g.N; ++vid) {
+        uint32_t x = bio_filter ? g.orig_x[vid] : vid;
+        d2_tmp[vid].reserve(static_cast<size_t>(n) * (n - 1) / 2);
+        compute_d2_q4(x, n, d2_tmp[vid]);
+        g.d2_size[vid] = static_cast<uint16_t>(d2_tmp[vid].size());
     }
 
     g.d2_off.resize(g.N + 1);
     g.d2_off[0] = 0;
-    for (uint32_t x = 0; x < g.N; ++x) g.d2_off[x + 1] = g.d2_off[x] + g.d2_size[x];
+    for (uint32_t vid = 0; vid < g.N; ++vid) g.d2_off[vid + 1] = g.d2_off[vid] + g.d2_size[vid];
     g.d2_data.resize(g.d2_off[g.N]);
-    for (uint32_t x = 0; x < g.N; ++x) {
-        std::memcpy(g.d2_data.data() + g.d2_off[x], d2_tmp[x].data(), g.d2_size[x] * sizeof(uint16_t));
+    for (uint32_t vid = 0; vid < g.N; ++vid) {
+        std::memcpy(g.d2_data.data() + g.d2_off[vid], d2_tmp[vid].data(), g.d2_size[vid] * sizeof(uint16_t));
     }
     std::vector<std::vector<uint16_t>>().swap(d2_tmp);
 
     g.build_inv_and_deg(threads);
 
-    // Mandatory q=4, s=2 Levenshtein supersequence assertion: sum_{t=0}^2 C(n,t) * 3^t
-    const uint32_t expected_super =
-        1u + 3u * static_cast<uint32_t>(n) + 9u * static_cast<uint32_t>(n) * (n - 1) / 2;
-    for (uint32_t y = 0; y < g.M; ++y) {
-        uint32_t cnt = g.inv_off[y + 1] - g.inv_off[y];
-        if (cnt != expected_super) {
-            std::cerr << "ASSERTION FAILED: inv_size(" << y << ")=" << cnt
-                      << " != " << expected_super << "\n";
-            std::exit(1);
+    if (!bio_filter) {
+        // Mandatory q=4, s=2 Levenshtein supersequence assertion: sum_{t=0}^2 C(n,t) * 3^t
+        const uint32_t expected_super =
+            1u + 3u * static_cast<uint32_t>(n) + 9u * static_cast<uint32_t>(n) * (n - 1) / 2;
+        for (uint32_t y = 0; y < g.M; ++y) {
+            uint32_t cnt = g.inv_off[y + 1] - g.inv_off[y];
+            if (cnt != expected_super) {
+                std::cerr << "ASSERTION FAILED: inv_size(" << y << ")=" << cnt
+                          << " != " << expected_super << "\n";
+                std::exit(1);
+            }
         }
     }
 
@@ -211,16 +247,17 @@ static HyperGraph build_full_hypergraph(int n, int threads) {
     uint32_t max_deg = *std::max_element(g.deg.begin(), g.deg.end());
     uint64_t sum_deg = std::accumulate(g.deg.begin(), g.deg.end(), uint64_t{0});
     std::cout << std::fixed << std::setprecision(2)
-              << "[Full HyperGraph q=4 s=2] n=" << n << " |V|=" << g.N << " |Y|=" << g.M
+              << (bio_filter ? "[Bio HyperGraph q=4 s=2] n=" : "[Full HyperGraph q=4 s=2] n=")
+              << n << " |V|=" << g.N << " |Y|=" << g.M
               << " |E|=" << (sum_deg / 2)
               << " deg(min/avg/max)=" << min_deg << "/" << (static_cast<double>(sum_deg) / g.N)
               << "/" << max_deg << " build=" << dt << "s\n" << std::flush;
     return g;
 }
 
-// V4 symmetry for q=4: {id, Watson-Crick complement x^mask, reversal R, C o R}
-[[maybe_unused]] static HyperGraph build_v4_quotient(int n, int threads, std::vector<std::vector<uint32_t>>& orbit_members) {
-    assert(n >= 4 && n <= 8);
+// V4 symmetry for q=4: {id, Watson-Crick complement x^mask, reversal R, W o R}
+static HyperGraph build_v4_quotient(int n, int threads, std::vector<std::vector<uint32_t>>& orbit_members, bool bio_filter = false) {
+    assert(n >= 4 && n <= 9);
     auto t0 = std::chrono::steady_clock::now();
     const uint32_t full_N = 1u << (2 * n);
     const uint32_t xmask = full_N - 1u;
@@ -230,6 +267,7 @@ static HyperGraph build_full_hypergraph(int n, int threads) {
     std::vector<uint32_t> cand_x;
     cand_x.reserve(full_N / 4);
     for (uint32_t x = 0; x < full_N; ++x) {
+        if (bio_filter && !is_bio_dna(x, n)) continue;
         uint32_t cx = x ^ xmask;
         uint32_t rx = reverse_q4_n(x, n);
         uint32_t crx = rx ^ xmask;
@@ -331,7 +369,8 @@ static HyperGraph build_full_hypergraph(int n, int threads) {
     auto t1 = std::chrono::steady_clock::now();
     uint64_t sum_deg = std::accumulate(q.deg.begin(), q.deg.end(), uint64_t{0});
     std::cout << std::fixed << std::setprecision(2)
-              << "[SYM_V4 Quotient q=4 s=2] n=" << n << " |V_Q|=" << q.N << " |Y_Q|=" << q.M
+              << (bio_filter ? "[SYM_V4_BIO Quotient q=4 s=2] n=" : "[SYM_V4 Quotient q=4 s=2] n=")
+              << n << " |V_Q|=" << q.N << " |Y_Q|=" << q.M
               << " |E_Q|=" << (sum_deg / 2)
               << " build=" << std::chrono::duration<double>(t1 - t0).count() << "s\n" << std::flush;
     return q;
@@ -339,7 +378,7 @@ static HyperGraph build_full_hypergraph(int n, int threads) {
 
 // Z4 cyclic alphabet symmetry for q=4: {x, S(x), S^2(x), S^3(x)} where S adds +1 mod 4 per base-4 digit
 static HyperGraph build_z4_quotient(int n, int threads, std::vector<std::vector<uint32_t>>& orbit_members) {
-    assert(n >= 4 && n <= 8);
+    assert(n >= 4 && n <= 9);
     auto t0 = std::chrono::steady_clock::now();
     const uint32_t quarter_N = 1u << (2 * (n - 1));
     const int y_len = n - 2;
@@ -430,13 +469,16 @@ static HyperGraph build_z4_quotient(int n, int threads, std::vector<std::vector<
     return q;
 }
 
-// Z2 involution symmetry for q=4: {x, S^2(x)} where S^2 swaps A<->G (0<->2) and C<->T (1<->3)
-static HyperGraph build_z2_quotient(int n, int threads, std::vector<uint32_t>& orig_x, std::vector<int32_t>& x_to_oid) {
-    assert(n >= 4 && n <= 8);
+// Order-2 involution quotient for q=4: {x, x ^ x_sym_mask}
+// use_wc=false -> Z2 cyclic half-shift S^2 (A<->G, C<->T)
+// use_wc=true  -> Watson-Crick complement W (A<->T, C<->G)
+static HyperGraph build_involution_quotient(int n, int threads, std::vector<uint32_t>& orig_x,
+                                            std::vector<int32_t>& x_to_oid, bool use_wc, bool bio_filter) {
+    assert(n >= 4 && n <= 9);
     auto t0 = std::chrono::steady_clock::now();
     const uint32_t half_N = 1u << (2 * n - 1);
-    const uint32_t y_s2_mask = make_s2_mask(n - 2);
-    const uint32_t M_Z2 = 1u << (2 * (n - 2) - 1);
+    const uint32_t y_sym_mask = use_wc ? ((1u << (2 * (n - 2))) - 1u) : make_s2_mask(n - 2);
+    const uint32_t M_half = 1u << (2 * (n - 2) - 1);
 
     std::vector<uint8_t> keep(half_N, 0);
     std::vector<std::vector<uint16_t>> cy_tmp(half_N);
@@ -444,13 +486,14 @@ static HyperGraph build_z2_quotient(int n, int threads, std::vector<uint32_t>& o
 
     #pragma omp parallel for num_threads(threads) schedule(dynamic, 512)
     for (uint32_t x = 0; x < half_N; ++x) {
+        if (bio_filter && !is_bio_dna(x, n)) continue;
         auto& cy = cy_tmp[x];
         cy.reserve(res_cap);
         compute_d2_q4(x, n, cy);
         for (uint16_t& y : cy) {
-            uint16_t yc = static_cast<uint16_t>(y ^ y_s2_mask);
+            uint16_t yc = static_cast<uint16_t>(y ^ y_sym_mask);
             if (yc < y) y = yc;
-            assert(y < M_Z2);
+            assert(y < M_half);
         }
         std::sort(cy.begin(), cy.end());
         bool dup = false;
@@ -463,7 +506,7 @@ static HyperGraph build_z2_quotient(int n, int threads, std::vector<uint32_t>& o
 
     HyperGraph h;
     h.n = n;
-    h.M = M_Z2;
+    h.M = M_half;
     h.has_wt = false;
     h.folded_wt = false;
     orig_x.clear();
@@ -493,7 +536,8 @@ static HyperGraph build_z2_quotient(int n, int threads, std::vector<uint32_t>& o
     auto t1 = std::chrono::steady_clock::now();
     uint64_t sum_deg = std::accumulate(h.deg.begin(), h.deg.end(), uint64_t{0});
     std::cout << std::fixed << std::setprecision(2)
-              << "[SYM_Z2 Quotient q=4 s=2] n=" << n << " |V_H|=" << h.N << " |Y_H|=" << h.M
+              << "[" << (use_wc ? "SYM_WC" : "SYM_Z2") << (bio_filter ? "_BIO" : "")
+              << " Quotient q=4 s=2] n=" << n << " |V_H|=" << h.N << " |Y_H|=" << h.M
               << " |E_H|=" << (sum_deg / 2)
               << " build=" << std::chrono::duration<double>(t1 - t0).count() << "s\n" << std::flush;
     return h;
@@ -812,7 +856,7 @@ struct GlobalPool {
             std::ofstream ofs(tmp);
             ofs << "# q=4 n=" << g.n << " s=2 size=" << S.size() << " total_d2_vol=" << vol
                 << " time=" << std::fixed << std::setprecision(2) << dt << "s tag=" << tag << "\n";
-            for (uint32_t u : S) ofs << to_dna(u, g.n) << "\n";
+            for (uint32_t u : S) ofs << to_dna(g.orig_x.empty() ? u : g.orig_x[u], g.n) << "\n";
         }
         fs::rename(tmp, fname);
 
@@ -822,7 +866,7 @@ struct GlobalPool {
             std::ofstream ofs(ltmp);
             ofs << "# q=4 n=" << g.n << " s=2 size=" << S.size() << " total_d2_vol=" << vol
                 << " time=" << std::fixed << std::setprecision(2) << dt << "s tag=" << tag << "\n";
-            for (uint32_t u : S) ofs << to_dna(u, g.n) << "\n";
+            for (uint32_t u : S) ofs << to_dna(g.orig_x.empty() ? u : g.orig_x[u], g.n) << "\n";
         }
         fs::rename(ltmp, latest);
 
@@ -1611,7 +1655,13 @@ static void load_seeds_from_dir(const HyperGraph& g, GlobalPool& pool, const std
                 val = (val << 2) | d;
             }
             if (!ok) break;
-            words.push_back(val);
+            if (!g.word_to_vid.empty()) {
+                int32_t vid = g.word_to_vid[val];
+                if (vid < 0) { ok = false; break; }
+                words.push_back(static_cast<uint32_t>(vid));
+            } else {
+                words.push_back(val);
+            }
         }
         if (ok && !words.empty() && pool.verify_hyper_is(words)) {
             if (words.size() > max_sz) max_sz = words.size();
@@ -1627,7 +1677,8 @@ static void load_seeds_from_dir(const HyperGraph& g, GlobalPool& pool, const std
 
 int main(int argc, char** argv) {
     if (argc < 3) {
-        std::cerr << "Usage: " << argv[0] << " <n> <seconds> [threads=24] [out_dir=results_dna_d2] [seed_dir=\"\"]\n";
+        std::cerr << "Usage: " << argv[0]
+                  << " <n> <seconds> [threads=24] [out_dir=results_dna_d2] [seed_dir=\"\"] [mode=unconstrained|bio]\n";
         return 2;
     }
     int n = std::atoi(argv[1]);
@@ -1635,92 +1686,118 @@ int main(int argc, char** argv) {
     int threads = (argc >= 4) ? std::atoi(argv[3]) : 24;
     std::string out_dir = (argc >= 5) ? argv[4] : "results_dna_d2";
     std::string seed_dir = (argc >= 6) ? argv[5] : "";
+    std::string mode = (argc >= 7) ? argv[6] : "unconstrained";
     if (threads < 1) threads = 1;
+    if (mode != "unconstrained" && mode != "bio") {
+        std::cerr << "Unknown mode: " << mode << " (expected unconstrained|bio)\n";
+        return 2;
+    }
+    const bool bio_mode = (mode == "bio");
 
     std::cout << "=== DNA 4-ary 2-Deletion Solver | q=4 n=" << n << " s=2 time=" << total_seconds
-              << "s threads=" << threads << " out=" << out_dir
+              << "s threads=" << threads << " mode=" << mode << " out=" << out_dir
               << " seeds=" << (seed_dir.empty() ? "<none>" : seed_dir) << " ===\n" << std::flush;
 
     auto t_start = std::chrono::steady_clock::now();
 
-    double b_z4 = std::clamp(total_seconds * 0.22, 2.0, 20.0);
-    double b_z2 = std::clamp(total_seconds * 0.35, 3.0, 30.0);
+    double b_q4 = std::clamp(total_seconds * 0.22, 1.0, 20.0);
+    double b_q2 = std::clamp(total_seconds * 0.35, 1.5, 30.0);
     if (total_seconds < 10.0) {
-        b_z4 = total_seconds * 0.25;
-        b_z2 = total_seconds * 0.35;
+        b_q4 = total_seconds * 0.25;
+        b_q2 = total_seconds * 0.35;
     }
 
-    // Phase 1A: SYM_Z4 Quotient
-    std::vector<std::vector<uint32_t>> z4_candidates;
-    std::vector<std::vector<uint32_t>> z4_sols;
-    std::vector<std::vector<uint32_t>> z4_orb_members;
+    const uint32_t x_s2_mask = make_s2_mask(n);
+    const uint32_t x_w_mask = (1u << (2 * n)) - 1u;
+    const uint32_t x_inv_mask = bio_mode ? x_w_mask : x_s2_mask;
+    const char* tag_p1a = bio_mode ? "SYM_V4_BIO" : "SYM_Z4";
+    const char* tag_p1b = bio_mode ? "SYM_WC_BIO" : "SYM_Z2";
+
+    // Phase 1A: Degree-4 Automorphism Quotient (SYM_Z4 or SYM_V4_BIO)
+    std::vector<std::vector<uint32_t>> p1a_candidates;
+    std::vector<std::vector<uint32_t>> p1a_sols;
+    std::vector<std::vector<uint32_t>> p1a_orb_members;
     {
-        HyperGraph qz4 = build_z4_quotient(n, threads, z4_orb_members);
-        int z4_max_m = (n <= 6) ? 10 : 14;
-        z4_sols = run_quotient_phase(qz4, b_z4, threads, 30, 12, 4, z4_max_m, "SYM_Z4");
-        for (const auto& s : z4_sols) {
+        HyperGraph q4 = bio_mode ? build_v4_quotient(n, threads, p1a_orb_members, true)
+                                 : build_z4_quotient(n, threads, p1a_orb_members);
+        int q4_max_m = (n <= 6) ? 10 : 14;
+        p1a_sols = run_quotient_phase(q4, b_q4, threads, 30, 12, 4, q4_max_m, tag_p1a);
+        for (const auto& s : p1a_sols) {
             std::vector<uint32_t> full;
             full.reserve(s.size() * 4);
             for (uint32_t oid : s) {
-                for (uint32_t u : z4_orb_members[oid]) full.push_back(u);
+                for (uint32_t u : p1a_orb_members[oid]) full.push_back(u);
             }
-            z4_candidates.push_back(std::move(full));
+            p1a_candidates.push_back(std::move(full));
         }
     }
 
-    // Phase 1B: SYM_Z2 Quotient (lifted from SYM_Z4 subgroup)
-    std::vector<std::vector<uint32_t>> z2_candidates;
+    // Phase 1B: Degree-2 Involution Quotient (lifted from Phase 1A subgroup)
+    std::vector<std::vector<uint32_t>> p1b_candidates;
     {
-        std::vector<uint32_t> orig_x;
+        std::vector<uint32_t> inv_orig_x;
         std::vector<int32_t> x_to_oid;
-        HyperGraph hz2 = build_z2_quotient(n, threads, orig_x, x_to_oid);
+        HyperGraph hinv = build_involution_quotient(n, threads, inv_orig_x, x_to_oid, bio_mode, bio_mode);
         const uint32_t half_N = 1u << (2 * n - 1);
-        const uint32_t x_s2_mask = make_s2_mask(n);
 
-        std::vector<std::vector<uint32_t>> z2_seeds;
-        for (const auto& s : z4_sols) {
+        std::vector<std::vector<uint32_t>> inv_seeds;
+        for (const auto& s : p1a_sols) {
             std::vector<uint32_t> lifted;
             lifted.reserve(s.size() * 2);
             for (uint32_t oid : s) {
-                uint32_t x0 = z4_orb_members[oid][0];
-                uint32_t x1 = z4_orb_members[oid][1];
-                assert(x0 < half_N && x1 < half_N);
-                assert(x_to_oid[x0] >= 0 && x_to_oid[x1] >= 0);
-                lifted.push_back(static_cast<uint32_t>(x_to_oid[x0]));
-                lifted.push_back(static_cast<uint32_t>(x_to_oid[x1]));
+                uint32_t a = p1a_orb_members[oid][0];
+                uint32_t b_raw = bio_mode ? p1a_orb_members[oid][2] : p1a_orb_members[oid][1];
+                uint32_t b = std::min(b_raw, b_raw ^ x_inv_mask);
+                assert(a < half_N && b < half_N);
+                assert(x_to_oid[a] >= 0 && x_to_oid[b] >= 0);
+                lifted.push_back(static_cast<uint32_t>(x_to_oid[a]));
+                lifted.push_back(static_cast<uint32_t>(x_to_oid[b]));
             }
-            z2_seeds.push_back(std::move(lifted));
+            inv_seeds.push_back(std::move(lifted));
         }
-        std::vector<std::vector<uint32_t>>().swap(z4_sols);
-        std::vector<std::vector<uint32_t>>().swap(z4_orb_members);
+        std::vector<std::vector<uint32_t>>().swap(p1a_sols);
+        std::vector<std::vector<uint32_t>>().swap(p1a_orb_members);
 
-        int z2_min_m = (n <= 5) ? 3 : ((n == 6) ? 4 : ((n == 7) ? 6 : 8));
-        int z2_max_m = (n <= 5) ? 8 : ((n == 6) ? 12 : ((n == 7) ? 16 : 20));
-        auto sols = run_quotient_phase(hz2, b_z2, threads, 35, 14, z2_min_m, z2_max_m, "SYM_Z2", &z2_seeds);
+        int q2_min_m = (n <= 5) ? 3 : ((n == 6) ? 4 : ((n == 7) ? 6 : 8));
+        int q2_max_m = (n <= 5) ? 8 : ((n == 6) ? 12 : ((n == 7) ? 16 : 18));
+        auto sols = run_quotient_phase(hinv, b_q2, threads, 35, 14, q2_min_m, q2_max_m, tag_p1b, &inv_seeds);
         for (const auto& s : sols) {
             std::vector<uint32_t> full;
             full.reserve(s.size() * 2);
             for (uint32_t oid : s) {
-                uint32_t x = orig_x[oid];
+                uint32_t x = inv_orig_x[oid];
                 full.push_back(x);
-                full.push_back(x ^ x_s2_mask);
+                full.push_back(x ^ x_inv_mask);
             }
-            z2_candidates.push_back(std::move(full));
+            p1b_candidates.push_back(std::move(full));
         }
     }
 
-    // Phase 2: Full Asymmetric HyperGraph
-    HyperGraph g = build_full_hypergraph(n, threads);
+    // Phase 2: Full / Bio-Filtered HyperGraph
+    HyperGraph g = build_full_hypergraph(n, threads, bio_mode);
     GlobalPool pool(g, out_dir, t_start);
 
     load_seeds_from_dir(g, pool, seed_dir);
-    for (auto& s : z4_candidates) pool.submit(std::move(s), 0, "SYM_Z4", true);
-    for (auto& s : z2_candidates) pool.submit(std::move(s), 0, "SYM_Z2", true);
-    std::vector<std::vector<uint32_t>>().swap(z4_candidates);
-    std::vector<std::vector<uint32_t>>().swap(z2_candidates);
+    auto remap_submit = [&](std::vector<std::vector<uint32_t>>& cands, const char* tag) {
+        for (auto& s : cands) {
+            if (!g.word_to_vid.empty()) {
+                for (uint32_t& u : s) {
+                    int32_t vid = g.word_to_vid[u];
+                    assert(vid >= 0);
+                    u = static_cast<uint32_t>(vid);
+                }
+            }
+            pool.submit(std::move(s), 0, tag, true);
+        }
+        std::vector<std::vector<uint32_t>>().swap(cands);
+    };
+    remap_submit(p1a_candidates, tag_p1a);
+    remap_submit(p1b_candidates, tag_p1b);
 
     auto t_end = t_start + std::chrono::duration<double>(total_seconds);
-    std::cout << "[Phase 2] Launching " << threads << "-thread Full DNA Hypergraph BLS + Gated Deep-LNS...\n" << std::flush;
+    std::cout << "[Phase 2] Launching " << threads << "-thread "
+              << (bio_mode ? "Bio-Constrained" : "Full")
+              << " DNA Hypergraph BLS + Gated Deep-LNS...\n" << std::flush;
 
     std::atomic<uint64_t> total_cycles{0};
     std::atomic<uint64_t> total_lns{0};
@@ -1728,8 +1805,8 @@ int main(int argc, char** argv) {
 
     const int plateau_steps = (n <= 5) ? 25 : 40;
     const int lns_rounds = (n <= 5) ? 10 : 14;
-    const int min_m = (n <= 5) ? 3 : ((n == 6) ? 5 : ((n == 7) ? 7 : 10));
-    const int max_m = (n <= 5) ? 8 : ((n == 6) ? 14 : ((n == 7) ? 18 : 26));
+    const int min_m = (n <= 5) ? 3 : ((n == 6) ? 5 : ((n == 7) ? 7 : 8));
+    const int max_m = (n <= 5) ? 8 : ((n == 6) ? 14 : ((n == 7) ? 18 : ((n == 8) ? 24 : 18)));
 
     #pragma omp parallel num_threads(threads)
     {

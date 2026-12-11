@@ -2,7 +2,7 @@
 """Analyze all verified codebooks in hyperdel-codes/ and generate benchmark figures.
 
 Computes structural statistics (deletion ball sizes, packing density, Hamming weight
-distribution, complement/reversal symmetry fractions, max homopolymer run length)
+distribution, complement/reversal/WC/Z4 symmetry fractions, homopolymer runs, GC balance)
 into results/codebook_stats.json and renders vector PDF + 300 DPI PNG figures into
 results/figures/.
 """
@@ -70,7 +70,7 @@ def ball_sizes(words, n: int, s: int):
 def analyze_all():
     records = []
     fname_re = re.compile(r"^D(\d+)_n(\d+)_s(\d+)_size(\d+)\.txt$")
-    for subdir in ("binary_s3", "dna_s2", "binary_s2"):
+    for subdir in ("binary_s3", "dna_s2", "dna_bio_s2", "binary_s2"):
         d = ROOT_DIR / "codebooks" / subdir
         if not d.exists():
             continue
@@ -113,16 +113,19 @@ def analyze_all():
                 wt_hist = Counter(w.count("1") for w in words)
                 rec["weight_hist"] = {str(k): wt_hist[k] for k in sorted(wt_hist)}
             else:
-                # Z2 involution S^2: A<->G (0<->2), C<->T (1<->3)
                 z2_map = str.maketrans("ACGT", "GTAC")
                 z2_paired = sum(1 for w in words if w.translate(z2_map) in wset)
-                rec["z2_paired_words"] = z2_paired
-                rec["z2_paired_pct"] = round(100.0 * z2_paired / len(words), 2)
-                # Z4 cyclic shift S^1: A->C->G->T->A
                 s1_map = str.maketrans("ACGT", "CGTA")
                 z4_closed = sum(1 for w in words if w.translate(s1_map) in wset)
+                gc_counts = [w.count("C") + w.count("G") for w in words]
+                rec["z2_paired_words"] = z2_paired
+                rec["z2_paired_pct"] = round(100.0 * z2_paired / len(words), 2)
                 rec["z4_closed_words"] = z4_closed
                 rec["z4_closed_pct"] = round(100.0 * z4_closed / len(words), 2)
+                rec["wc_paired_words"] = comp_paired
+                rec["wc_paired_pct"] = round(100.0 * comp_paired / len(words), 2)
+                rec["gc_min"] = min(gc_counts)
+                rec["gc_max"] = max(gc_counts)
             records.append(rec)
 
     records.sort(key=lambda r: (r["category"], r["n"]))
@@ -140,21 +143,32 @@ def analyze_all():
         elif r["category"] == "dna_s2":
             print(
                 f"  D_4({r['n']},2) size={r['size']} vol={r['total_ds_vol']}/{r['subspace_size']} "
-                f"({r['packing_pct']}%) z2_paired={r['z2_paired_words']}/{r['size']} "
-                f"({r['z2_paired_pct']}%) z4_closed={r['z4_closed_words']}/{r['size']} ({r['z4_closed_pct']}%)"
+                f"({r['packing_pct']}%) z2_paired={r['z2_paired_pct']}% z4={r['z4_closed_pct']}%"
+            )
+        elif r["category"] == "dna_bio_s2":
+            print(
+                f"  D_4^bio({r['n']},2) size={r['size']} vol={r['total_ds_vol']}/{r['subspace_size']} "
+                f"({r['packing_pct']}%) run<={r['global_max_run']} gc={r['gc_min']}..{r['gc_max']} "
+                f"wc={r['wc_paired_pct']}%"
             )
     return records
+
+
+def load_ub_map(filename: str):
+    with open(ROOT_DIR / "results" / filename, "r", encoding="utf-8") as f:
+        rows = json.load(f)
+    return {int(r["n"]): int(r["certified_ub"]) for r in rows}
 
 
 def make_figures(stats_records):
     plt.rcParams.update({
         "font.family": "DejaVu Sans",
-        "font.size": 8.3,
-        "axes.labelsize": 8.5,
-        "axes.titlesize": 9.0,
-        "legend.fontsize": 7.0,
-        "xtick.labelsize": 7.8,
-        "ytick.labelsize": 7.8,
+        "font.size": 8.0,
+        "axes.labelsize": 8.3,
+        "axes.titlesize": 8.8,
+        "legend.fontsize": 6.6,
+        "xtick.labelsize": 7.6,
+        "ytick.labelsize": 7.6,
         "pdf.fonttype": 42,
         "ps.fonttype": 42,
     })
@@ -162,156 +176,203 @@ def make_figures(stats_records):
     fig_dir = ROOT_DIR / "results" / "figures"
     fig_dir.mkdir(parents=True, exist_ok=True)
 
+    bin_ub = load_ub_map("binary_s3_dual_ub.json")
+    dna_ub = load_ub_map("dna_dual_ub.json")
+    bio_ub = load_ub_map("dna_bio_dual_ub.json")
+
     # ------------------------------------------------------------------
-    # Figure 1: (a) D_2(n,3) lower-bound comparison; (b) Edges vs Memory
+    # Figure 1: (a) D_2(n,3) Bounds n=14..20; (b) Edges vs Memory
     # ------------------------------------------------------------------
-    ns = np.array([14, 15, 16, 17, 18, 19])
-    stat_by_n = {r["n"]: r for r in stats_records if r["category"] == "binary_s3"}
-    ours = np.array([stat_by_n[int(n)]["size"] for n in ns])
+    ns = np.array([14, 15, 16, 17, 18, 19, 20])
+    stat_s3 = {r["n"]: r for r in stats_records if r["category"] == "binary_s3"}
+    ours_s3 = np.array([stat_s3[int(n)]["size"] for n in ns])
+    ubs_s3 = np.array([bin_ub[int(n)] for n in ns])
 
     ns_pub = np.array([14, 15, 16, 17, 18])
     explicit_26 = np.array([8, 9, 11, 15, 16])
-    fun_s3 = np.array([20, 25, 37, 53, 78])
     fun_best = np.array([20, 28, 39, 57, 81])
     onlinemis_x = np.array([14, 15, 16, 17])
     onlinemis_y = np.array([22, 30, 42, 60])
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(7.16, 2.85), dpi=300)
-    fig.subplots_adjust(left=0.075, right=0.985, top=0.88, bottom=0.17, wspace=0.27)
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(7.16, 2.55), dpi=300)
+    fig.subplots_adjust(left=0.075, right=0.985, top=0.875, bottom=0.18, wspace=0.27)
 
-    ax1.plot(ns_pub, explicit_26, "s--", color="#7f8c8d", lw=1.2, ms=4.0, label="Explicit [Helberg/26]")
-    ax1.plot(ns_pub, fun_s3, "^--", color="#e67e22", lw=1.3, ms=4.3, label="FunSearch ($s=3$)")
-    ax1.plot(ns_pub, fun_best, "d:", color="#d35400", lw=1.4, ms=4.3, label="FunSearch (best)")
-    ax1.plot(onlinemis_x, onlinemis_y, "o-.", color="#2980b9", lw=1.4, ms=4.6, label="OnlineMIS (48h)")
-    ax1.plot(ns, ours, "o-", color="#c0392b", lw=2.1, ms=5.6, zorder=5, label="HyperDel (Ours)")
+    ax1.semilogy(ns, ubs_s3, "v:", color="#7d3c98", lw=1.4, ms=4.2, label="Certified Dual LP UB")
+    ax1.semilogy(ns, ours_s3, "o-", color="#c0392b", lw=2.0, ms=5.2, zorder=5, label="HyperDel LB (Ours)")
+    ax1.semilogy(ns_pub, fun_best, "d--", color="#d35400", lw=1.3, ms=4.0, label="FunSearch best (TMLR 2026)")
+    ax1.semilogy(onlinemis_x, onlinemis_y, "^-.", color="#2980b9", lw=1.3, ms=4.2, label="OnlineMIS (48h)")
+    ax1.semilogy(ns_pub, explicit_26, "s--", color="#7f8c8d", lw=1.1, ms=3.8, label="Explicit baseline")
 
-    ax1.annotate("OnlineMIS\n>48h t/o @18", xy=(17, 60), xytext=(15.35, 73),
-                 fontsize=6.6, color="#2471a3",
-                 arrowprops=dict(arrowstyle="->", color="#2471a3", lw=0.8))
+    for n_val, y_val, ub_val in zip(ns, ours_s3, ubs_s3):
+        ax1.text(n_val, y_val * 1.15, str(y_val), ha="center", va="bottom",
+                 fontsize=6.8, fontweight="bold", color="#922b21")
+        ax1.text(n_val, ub_val * 1.12, str(ub_val), ha="center", va="bottom",
+                 fontsize=6.3, color="#6c3483")
 
-    for n_val, y_val in zip(ns, ours):
-        dy = 3.8
-        dx = -0.15 if n_val == 19 else 0.0
-        ax1.text(n_val + dx, y_val + dy, str(y_val), ha="center", va="bottom",
-                 fontsize=7.2, fontweight="bold", color="#922b21")
+    ax1.annotate("OnlineMIS t/o @18\nILP OOM (>1TB) @17", xy=(17, 60), xytext=(17.15, 25.0),
+                 fontsize=6.0, color="#2471a3",
+                 arrowprops=dict(arrowstyle="->", color="#2471a3", lw=0.75))
 
-    ax1.set_title("(a) Binary 3-Deletion Code Sizes $D_2(n, 3)$")
+    ax1.set_title("(a) Binary 3-Deletion Bounds $D_2(n, 3)$ ($n=14$–$20$)")
     ax1.set_xlabel("Block length $n$")
-    ax1.set_ylabel("Verified codebook size $|C|$")
+    ax1.set_ylabel("Code size / Upper bound (log)")
     ax1.set_xticks(ns)
-    ax1.set_ylim(0, 142)
-    ax1.grid(True, linestyle=":", alpha=0.35)
+    ax1.set_ylim(5.2, 2400)
+    ax1.grid(True, which="major", linestyle=":", alpha=0.35)
     ax1.spines["top"].set_visible(False)
     ax1.spines["right"].set_visible(False)
-    ax1.legend(loc="upper left", frameon=True, framealpha=0.94, edgecolor="#dddddd")
+    ax1.legend(loc="upper left", frameon=True, framealpha=0.94, edgecolor="#dddddd", fontsize=5.8)
 
-    # Panel (b): Graph scale |E| vs Memory
-    edges = np.array([49323673, 156457518, 484191170, 1464031621, 4331830631, 12561952625], dtype=float)
+    # Panel (b): Graph scale |E| vs Memory (up to n=20, 35.76B edges)
+    edges = np.array([
+        49323673, 156457518, 484191170, 1464031621, 4331830631, 12561952625, 35757202993
+    ], dtype=float)
     csr_edge_gib = (8.0 * edges) / (1024.0 ** 3)
     super_cnt = np.array([1 + n + n * (n - 1) // 2 + n * (n - 1) * (n - 2) // 6 for n in ns], dtype=float)
     num_y = np.array([2 ** (n - 3) for n in ns], dtype=float)
-    hyper_idx_gib = (6.0 * num_y * super_cnt) / (1024.0 ** 3)
+    bpi = np.array([6.0 if n <= 19 else 8.0 for n in ns], dtype=float)
+    hyper_idx_gib = (bpi * num_y * super_cnt) / (1024.0 ** 3)
 
-    ax2.loglog(edges, csr_edge_gib, "s--", color="#2c3e50", lw=1.5, ms=4.3,
+    ax2.loglog(edges, csr_edge_gib, "s--", color="#2c3e50", lw=1.45, ms=4.0,
                label=r"Explicit CSR edges only ($8|E|$ B)")
-    ax2.loglog(edges, hyper_idx_gib, "o-", color="#16a085", lw=1.8, ms=4.6,
-               label=r"Implicit Hypergraph index ($6|Y|c_s$ B)")
+    ax2.loglog(edges, hyper_idx_gib, "o-", color="#16a085", lw=1.7, ms=4.3,
+               label=r"Implicit Hypergraph index (6–8 B/inc.)")
 
-    meas_e = np.array([4331830631.0, 12561952625.0])
-    meas_rss_gib = np.array([865336.0 / (1024.0 ** 2), 1719644.0 / (1024.0 ** 2)])
-    ax2.scatter(meas_e, meas_rss_gib, marker="*", s=95, color="#c0392b", zorder=6,
-                label="Measured Peak RSS (n=18, 19)")
+    meas_e = np.array([4331830631.0, 12561952625.0, 35757202993.0])
+    meas_rss_gib = np.array([
+        865336.0 / (1024.0 ** 2),
+        1719644.0 / (1024.0 ** 2),
+        5988584.0 / (1024.0 ** 2),
+    ])
+    ax2.scatter(meas_e, meas_rss_gib, marker="*", s=90, color="#c0392b", zorder=6,
+                label="Measured Peak RSS (n=18–20)")
 
-    ax2.axhline(1024.0, color="#8e44ad", linestyle=":", lw=1.1)
-    ax2.text(5.2e7, 1220.0, "1 TB ILP limit (OOM at n=17)", fontsize=6.6, color="#7d3c98")
-    ax2.axhline(16.0, color="#7f8c8d", linestyle="--", lw=0.9, alpha=0.8)
-    ax2.text(5.2e7, 20.0, "16 GiB workstation RAM", fontsize=6.6, color="#555555")
+    ax2.axhline(1024.0, color="#8e44ad", linestyle=":", lw=1.05)
+    ax2.text(5.2e7, 1280.0, "1 TB ILP limit (OOM at n=17)", fontsize=6.2, color="#7d3c98")
+    ax2.axhline(15.0, color="#7f8c8d", linestyle="--", lw=0.9, alpha=0.85)
+    ax2.text(5.2e7, 19.2, "15 GiB workstation RAM", fontsize=6.2, color="#555555")
 
-    ax2.annotate("0.83 GiB\n(n=18)", xy=(meas_e[0], meas_rss_gib[0]), xytext=(5.5e8, 0.35),
-                 fontsize=6.7, color="#922b21", fontweight="bold",
-                 arrowprops=dict(arrowstyle="->", color="#922b21", lw=0.85))
-    ax2.annotate("1.64 GiB\n(n=19, 12.56B E)", xy=(meas_e[1], meas_rss_gib[1]), xytext=(1.55e9, 4.2),
-                 fontsize=6.7, color="#922b21", fontweight="bold",
-                 arrowprops=dict(arrowstyle="->", color="#922b21", lw=0.85))
+    ax2.annotate("0.83 GiB\n(n=18)", xy=(meas_e[0], meas_rss_gib[0]), xytext=(3.0e8, 0.32),
+                 fontsize=6.2, color="#922b21", fontweight="bold",
+                 arrowprops=dict(arrowstyle="->", color="#922b21", lw=0.8))
+    ax2.annotate("1.64 GiB\n(n=19)", xy=(meas_e[1], meas_rss_gib[1]), xytext=(8.5e8, 2.2),
+                 fontsize=6.2, color="#922b21", fontweight="bold",
+                 arrowprops=dict(arrowstyle="->", color="#922b21", lw=0.8))
+    ax2.annotate("5.71 GiB\n(n=20)", xy=(meas_e[2], meas_rss_gib[2]), xytext=(5.5e9, 3.8),
+                 fontsize=6.2, color="#922b21", fontweight="bold",
+                 arrowprops=dict(arrowstyle="->", color="#922b21", lw=0.8))
 
     ax2.set_title("(b) Hypergraph Compression vs. Explicit Edges")
     ax2.set_xlabel("Conflict graph edge count $|E|$")
     ax2.set_ylabel("Memory footprint (GiB)")
-    ax2.set_ylim(0.002, 4500.0)
+    ax2.set_ylim(0.002, 5500.0)
+    ax2.set_xlim(3.5e7, 6.0e10)
     ax2.grid(True, which="major", linestyle=":", alpha=0.35)
     ax2.spines["top"].set_visible(False)
     ax2.spines["right"].set_visible(False)
-    ax2.legend(loc="lower right", frameon=True, framealpha=0.94, edgecolor="#dddddd")
+    ax2.legend(loc="lower right", frameon=True, framealpha=0.94, edgecolor="#dddddd", fontsize=6.1)
 
     fig.savefig(fig_dir / "fig1_scaling_comparison.pdf")
     fig.savefig(fig_dir / "fig1_scaling_comparison.png", dpi=300)
     plt.close(fig)
 
     # ------------------------------------------------------------------
-    # Figure 2: (a) 12s Ablation; (b) Weight & Symmetry of D_2(18, 3)
+    # Figure 2: (a) 5-Seed Anytime Convergence n=17; (b) DNA Primal vs Dual
     # ------------------------------------------------------------------
     with open(ROOT_DIR / "results" / "ablation_summary.json", "r", encoding="utf-8") as f:
         abl = json.load(f)
 
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(7.16, 2.55), dpi=300)
+    fig.subplots_adjust(left=0.075, right=0.985, top=0.875, bottom=0.18, wspace=0.27)
+
     modes = ["full", "no_sym", "no_xover", "no_lns"]
-    mode_labels = ["Full", "No Sym", "No Xover", "No LNS"]
-    m15 = [abl["aggregates"]["15"][m]["mean_size"] for m in modes]
-    s15 = [abl["aggregates"]["15"][m]["std_size"] for m in modes]
-    m16 = [abl["aggregates"]["16"][m]["mean_size"] for m in modes]
-    s16 = [abl["aggregates"]["16"][m]["std_size"] for m in modes]
+    labels = {
+        "full": "HyperDel Full",
+        "no_sym": "No Sym ($G=\\{\\mathrm{id}\\}$)",
+        "no_xover": "No Crossover",
+        "no_lns": "No Deep-LNS",
+    }
+    colors = {
+        "full": "#c0392b",
+        "no_sym": "#2980b9",
+        "no_xover": "#16a085",
+        "no_lns": "#8e44ad",
+    }
+    styles = {"full": "-", "no_sym": "--", "no_xover": "-.", "no_lns": ":"}
+    markers = {"full": "o", "no_sym": "s", "no_xover": "^", "no_lns": "d"}
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(7.16, 2.85), dpi=300)
-    fig.subplots_adjust(left=0.075, right=0.985, top=0.88, bottom=0.17, wspace=0.27)
+    agg18 = abl["aggregates"]["18"]
+    min_y = 120.0
+    max_y = 87.5
+    for mode in modes:
+        tg = np.array(agg18[mode]["time_grid"], dtype=float)
+        gm = np.array(agg18[mode]["grid_mean"], dtype=float)
+        gs = np.array(agg18[mode]["grid_std"], dtype=float)
+        mask = gm > 0.0
+        tg, gm, gs = tg[mask], gm[mask], gs[mask]
+        min_y = min(min_y, float(np.min(gm - gs)))
+        max_y = max(max_y, float(np.max(gm + gs)))
+        ax1.plot(
+            tg, gm,
+            linestyle=styles[mode], marker=markers[mode], ms=3.5, lw=1.7 if mode == "full" else 1.35,
+            color=colors[mode], label=f"{labels[mode]} ({agg18[mode]['mean_size']:.2f})",
+            zorder=5 if mode == "full" else 3,
+        )
+        ax1.fill_between(tg, gm - gs, gm + gs, color=colors[mode], alpha=0.11)
 
-    x = np.arange(len(modes))
-    width = 0.34
-    b1 = ax1.bar(x - width / 2, m15, width, yerr=s15, capsize=3, color="#2980b9", alpha=0.88, label="$n=15$ (12s)")
-    b2 = ax1.bar(x + width / 2, m16, width, yerr=s16, capsize=3, color="#c0392b", alpha=0.90, label="$n=16$ (12s)")
-
-    ax1.axhline(30.0, color="#2471a3", linestyle="--", lw=0.9, alpha=0.85, label="OnlineMIS 48h ($n=15$)")
-    ax1.axhline(42.0, color="#922b21", linestyle=":", lw=1.0, alpha=0.90, label="OnlineMIS 48h ($n=16$)")
-
-    for rect, val in list(zip(b1, m15)) + list(zip(b2, m16)):
-        ax1.text(rect.get_x() + rect.get_width() / 2.0, rect.get_height() + 0.75,
-                 f"{val:.2f}", ha="center", va="bottom", fontsize=6.5, color="#222222")
-
-    ax1.set_title("(a) Cold-Start Component Ablation (3 Seeds, 12s)")
-    ax1.set_xticks(x)
-    ax1.set_xticklabels(mode_labels)
+    ax1.axhline(81.0, color="#d35400", linestyle=":", lw=1.2, alpha=0.90, label="FunSearch best (81)")
+    ax1.set_title("(a) Anytime Convergence at $D_2(18, 3)$ (4.33B E)")
+    ax1.set_xlabel("Wall-clock time (s)")
     ax1.set_ylabel("Mean verified size $|C|$")
-    ax1.set_ylim(26, 53.0)
-    ax1.grid(True, axis="y", linestyle=":", alpha=0.35)
+    ax1.set_xlim(0.0, 41.0)
+    ax1.set_ylim(min(76.5, math.floor(min_y) - 0.8), max(88.2, max_y + 0.8))
+    ax1.grid(True, linestyle=":", alpha=0.35)
     ax1.spines["top"].set_visible(False)
     ax1.spines["right"].set_visible(False)
-    ax1.legend(loc="upper center", ncol=2, fontsize=6.4, frameon=True, framealpha=0.94, edgecolor="#dddddd")
+    ax1.legend(loc="lower right", frameon=True, framealpha=0.94, edgecolor="#dddddd", fontsize=5.9)
 
-    # Panel (b): Weight distribution of D_2(18, 3) size=86
-    s18 = stat_by_n[18]
-    wh = s18["weight_hist"]
-    ws = np.arange(0, 19)
-    cnts = np.array([wh.get(str(w), 0) for w in ws], dtype=float)
-    binom = np.array([math.comb(18, int(w)) / (2 ** 18) * s18["size"] for w in ws])
+    # Panel (b): Unconstrained vs Biologically Constrained DNA D_4(n,2) (n=4..9)
+    ns_dna = np.array([4, 5, 6, 7, 8, 9])
+    stat_dna = {r["n"]: r for r in stats_records if r["category"] == "dna_s2"}
+    stat_bio = {r["n"]: r for r in stats_records if r["category"] == "dna_bio_s2"}
 
-    ax2.bar(ws, cnts, width=0.72, color="#16a085", alpha=0.85, label="Observed ($|C|=86$)")
-    ax2.plot(ws, binom, "o--", color="#2c3e50", lw=1.2, ms=3.0, label="Binomial baseline")
+    lb_dna = np.array([stat_dna[int(n)]["size"] for n in ns_dna])
+    ub_dna = np.array([dna_ub[int(n)] for n in ns_dna])
+    lb_bio = np.array([stat_bio[int(n)]["size"] for n in ns_dna])
+    ub_bio = np.array([bio_ub[int(n)] for n in ns_dna])
 
-    ax2.text(
-        0.025, 0.965,
-        f"Comp. pairs: {s18['complement_paired_words']}/{s18['size']} ({s18['complement_paired_pct']:.0f}%)\n"
-        f"Vol.: {s18['packing_pct']:.2f}% (avg $|D_3|={s18['avg_ball']:.1f}$)",
-        transform=ax2.transAxes, va="top", ha="left", fontsize=6.0,
-        bbox=dict(boxstyle="round,pad=0.25", facecolor="#f8f9f9", edgecolor="#cccccc")
-    )
+    ax2.semilogy(ns_dna, ub_dna, "v:", color="#2c3e50", lw=1.4, ms=4.2, label="Unconstrained Dual UB")
+    ax2.semilogy(ns_dna, lb_dna, "o-", color="#2980b9", lw=1.8, ms=4.8, label="Unconstrained $D_4(n,2)$ LB")
+    ax2.semilogy(ns_dna, ub_bio, "^:", color="#922b21", lw=1.3, ms=4.0, label="Bio Dual UB ($\\ell\\leq 2$, GC-bal.)")
+    ax2.semilogy(ns_dna, lb_bio, "s-", color="#16a085", lw=1.8, ms=4.5, label="Bio $D_4^{\\mathrm{bio}}(n,2)$ LB")
 
-    ax2.set_title("(b) Hamming Weight Anatomy of $D_2(18, 3)$")
-    ax2.set_xlabel("Hamming weight $w(x)$")
-    ax2.set_ylabel("Codeword count")
-    ax2.set_xticks(np.arange(0, 19, 2))
-    ax2.set_ylim(0, 23.2)
-    ax2.grid(True, axis="y", linestyle=":", alpha=0.35)
+    # Mark exact optimality points where LB == Dual UB
+    opt_x = [4, 4, 5]
+    opt_y = [lb_dna[0], lb_bio[0], lb_bio[1]]
+    ax2.scatter(opt_x, opt_y, marker="*", s=95, color="#f39c12", edgecolors="#222222", lw=0.6, zorder=7,
+                label="Proven Exact ($\\mathrm{LB}=\\mathrm{UB}$)")
+
+    for n_v, y_d, y_b in zip(ns_dna, lb_dna, lb_bio):
+        if n_v == 9:
+            ax2.text(n_v - 0.16, y_d * 0.96, str(y_d), ha="right", va="top",
+                     fontsize=6.2, fontweight="bold", color="#1f618d")
+        elif n_v >= 5:
+            ax2.text(n_v - 0.24, y_d * 1.12, str(y_d), ha="center", va="bottom",
+                     fontsize=6.2, fontweight="bold", color="#1f618d")
+        if n_v >= 6:
+            ax2.text(n_v + 0.10, y_b * 0.78, str(y_b), ha="center", va="top",
+                     fontsize=6.2, fontweight="bold", color="#117a65")
+
+    ax2.set_title("(b) DNA $D_4(n, 2)$: Unconstrained vs. Bio")
+    ax2.set_xlabel("DNA strand length $n$")
+    ax2.set_ylabel("Code size / Certified Dual UB (log)")
+    ax2.set_xticks(ns_dna)
+    ax2.set_xlim(3.75, 9.35)
+    ax2.set_ylim(2.5, 1300.0)
+    ax2.grid(True, which="major", linestyle=":", alpha=0.35)
     ax2.spines["top"].set_visible(False)
     ax2.spines["right"].set_visible(False)
-    ax2.legend(loc="upper right", fontsize=6.2, frameon=True, framealpha=0.94, edgecolor="#dddddd")
+    ax2.legend(loc="upper left", frameon=True, framealpha=0.94, edgecolor="#dddddd", fontsize=5.8)
 
     fig.savefig(fig_dir / "fig2_ablation_and_structure.pdf")
     fig.savefig(fig_dir / "fig2_ablation_and_structure.png", dpi=300)

@@ -1,0 +1,5 @@
+# q=4 n=4 s=2 size=4 total_d2_vol=16 time=1.75s tag=SYM_WC_BIO
+AGGT
+CTTG
+GAAC
+TCCA

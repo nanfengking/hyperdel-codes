@@ -7,11 +7,15 @@ Checks:
 2. Exact s-deletion ball disjointness via itertools.combinations(range(n), s)
    over all length-(n-s) subsequences, plus total packing volume.
 3. Exact pairwise O(n^2) DP LCS <= n - s - 1 for every unordered pair (u, v).
+4. Optional biological synthesis checks for DNA codes:
+   --max-run <L>   : maximum homopolymer run length <= L
+   --gc-balanced   : balanced GC count in [floor(n/2), ceil(n/2)]
 
 Usage:
-  python3 verify_del.py <q> <n> <s> <codebook_file>
+  python3 verify_del.py <q> <n> <s> <codebook_file> [--max-run L] [--gc-balanced]
 """
 
+import argparse
 import itertools
 import sys
 
@@ -54,11 +58,28 @@ def dp_lcs(a: str, b: str) -> int:
     return prev[m]
 
 
-def verify(q: int, n: int, s: int, path: str) -> None:
+def max_homopolymer_run(w: str) -> int:
+    if not w:
+        return 0
+    best = 1
+    cur = 1
+    for i in range(1, len(w)):
+        if w[i] == w[i - 1]:
+            cur += 1
+            if cur > best:
+                best = cur
+        else:
+            cur = 1
+    return best
+
+
+def verify(q: int, n: int, s: int, path: str, max_run=None, gc_balanced: bool = False) -> None:
     if q not in (2, 4):
         raise ValueError(f"q must be 2 or 4, got {q}")
     if s < 1 or s >= n:
         raise ValueError(f"Need 1 <= s < n, got n={n}, s={s}")
+    if gc_balanced and q != 4:
+        raise ValueError("--gc-balanced requires q=4 DNA alphabet")
 
     words = []
     seen_words = {}
@@ -79,11 +100,35 @@ def verify(q: int, n: int, s: int, path: str) -> None:
     if not words:
         raise AssertionError(f"Empty codebook in {path}")
 
+    # Optional biological synthesis constraints
+    obs_max_run = 0
+    gc_min = n
+    gc_max = 0
+    lo_gc = n // 2
+    hi_gc = (n + 1) // 2
+    for idx, w in enumerate(words):
+        mr = max_homopolymer_run(w)
+        if mr > obs_max_run:
+            obs_max_run = mr
+        if max_run is not None and mr > max_run:
+            raise AssertionError(
+                f"Homopolymer run violation: word[{idx}]={w} has max_run={mr} > {max_run}"
+            )
+        if gc_balanced:
+            gc = w.count("C") + w.count("G")
+            if gc < gc_min:
+                gc_min = gc
+            if gc > gc_max:
+                gc_max = gc
+            if gc < lo_gc or gc > hi_gc:
+                raise AssertionError(
+                    f"GC balance violation: word[{idx}]={w} has GC={gc} not in [{lo_gc}, {hi_gc}]"
+                )
+
     # 1. Exact s-deletion ball disjointness
     sub_owner = {}
     total_vol = 0
     keep_masks = []
-    all_idx = set(range(n))
     for del_pos in itertools.combinations(range(n), s):
         del_set = set(del_pos)
         keep_masks.append(tuple(i for i in range(n) if i not in del_set))
@@ -121,22 +166,28 @@ def verify(q: int, n: int, s: int, path: str) -> None:
 
     total_subspace = (q ** (n - s))
     min_del_dist = 2 * (n - max_observed_lcs) if k > 1 else 2 * n
+    bio_info = ""
+    if max_run is not None:
+        bio_info += f" max_run={obs_max_run}<={max_run}"
+    if gc_balanced:
+        bio_info += f" gc={gc_min}..{gc_max}"
     print(
         f"q={q} n={n} s={s} size={k} total_ds_vol={total_vol}/{total_subspace} "
         f"({100.0 * total_vol / total_subspace:.2f}%) max_lcs={max_observed_lcs}<={max_allowed_lcs} "
-        f"min_edit_dist={min_del_dist} VERIFIED OK"
+        f"min_edit_dist={min_del_dist}{bio_info} VERIFIED OK"
     )
 
 
 def main() -> int:
-    if len(sys.argv) != 5:
-        print(f"Usage: {sys.argv[0]} <q> <n> <s> <codebook_file>", file=sys.stderr)
-        return 2
-    q = int(sys.argv[1])
-    n = int(sys.argv[2])
-    s = int(sys.argv[3])
-    path = sys.argv[4]
-    verify(q, n, s, path)
+    parser = argparse.ArgumentParser(description="Independent verifier for q-ary s-deletion codes.")
+    parser.add_argument("q", type=int, help="Alphabet size (2 or 4)")
+    parser.add_argument("n", type=int, help="Block length n")
+    parser.add_argument("s", type=int, help="Deletion count s")
+    parser.add_argument("codebook_file", help="Path to codebook file")
+    parser.add_argument("--max-run", type=int, default=None, help="Enforce max homopolymer run length <= L")
+    parser.add_argument("--gc-balanced", action="store_true", help="Enforce balanced GC count in [floor(n/2), ceil(n/2)]")
+    args = parser.parse_args()
+    verify(args.q, args.n, args.s, args.codebook_file, max_run=args.max_run, gc_balanced=args.gc_balanced)
     return 0
 
 

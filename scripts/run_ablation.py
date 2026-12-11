@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Controlled cold-start multi-seed ablation harness for solver_s3."""
+"""Controlled cold-start multi-seed ablation harness with anytime trajectories for solver_s3."""
 
 import json
 import os
@@ -16,6 +16,21 @@ DONE_RE = re.compile(
     r"elites=(\d+) \| elapsed=([0-9.]+)s"
 )
 
+BEST_RE = re.compile(
+    r"\[NEW BEST\] t=([0-9.]+)s n=(\d+) s=3 size=(\d+) total_d3=(\d+)"
+)
+
+
+def eval_curve(trace, grid):
+    out = []
+    for tg in grid:
+        best = 0
+        for t, sz in trace:
+            if t <= tg + 1e-9 and sz > best:
+                best = sz
+        out.append(best)
+    return out
+
 
 def main():
     root_dir = Path(__file__).resolve().parent.parent
@@ -30,11 +45,15 @@ def main():
 
     runs = []
     modes = ["full", "no_sym", "no_lns", "no_xover"]
-    seeds = [101, 202, 303]
-    lengths = [15, 16]
-    seconds = 12
+    schedule = {
+        17: {"seconds": 25, "seeds": [101, 202, 303, 404, 505], "grid": [0.5, 1.0, 2.0, 3.0, 5.0, 8.0, 12.0, 16.0, 20.0, 25.0]},
+        18: {"seconds": 40, "seeds": [101, 202, 303], "grid": [1.0, 2.0, 4.0, 6.0, 10.0, 15.0, 20.0, 25.0, 32.0, 40.0]},
+    }
 
-    for n in lengths:
+    for n, cfg in schedule.items():
+        seconds = cfg["seconds"]
+        grid = cfg["grid"]
+        seeds = cfg["seeds"]
         for mode in modes:
             for seed_off in seeds:
                 run_dir = os.path.join(tmp_root, f"n{n}_{mode}_s{seed_off}")
@@ -51,6 +70,10 @@ def main():
                 avg_lns_f = float(m.group(6))
                 elapsed = float(m.group(8))
 
+                trace = []
+                for bm in BEST_RE.finditer(proc.stdout):
+                    trace.append([float(bm.group(1)), int(bm.group(3))])
+
                 latest_file = os.path.join(run_dir, f"latest_s3_n{n}.txt")
                 vproc = subprocess.run(
                     [sys.executable, verifier, "2", str(n), "3", latest_file],
@@ -60,8 +83,10 @@ def main():
                 )
                 assert "VERIFIED OK" in vproc.stdout
 
+                curve = eval_curve(trace, grid)
                 rec = {
                     "n": n,
+                    "seconds": seconds,
                     "mode": mode,
                     "seed_offset": seed_off,
                     "best_size": best_size,
@@ -70,22 +95,36 @@ def main():
                     "lns_calls": lns_calls,
                     "avg_LNS_F": avg_lns_f,
                     "elapsed_s": elapsed,
+                    "trace": trace,
+                    "grid_sizes": curve,
                 }
                 runs.append(rec)
                 print(
-                    f"[ABL] n={n} mode={mode:8s} seed={seed_off} -> size={best_size} "
+                    f"[ABL] n={n} t={seconds}s mode={mode:8s} seed={seed_off} -> size={best_size} "
                     f"vol={best_vol} cycles={bls_cycles} lns={lns_calls} ({elapsed:.2f}s) VERIFIED OK",
                     flush=True,
                 )
 
-    summary = {"seconds_per_run": seconds, "threads": 24, "seeds": seeds, "runs": runs, "aggregates": {}}
-    for n in lengths:
+    summary = {
+        "threads": 24,
+        "schedule": {str(n): cfg for n, cfg in schedule.items()},
+        "runs": runs,
+        "aggregates": {},
+    }
+    for n, cfg in schedule.items():
+        grid = cfg["grid"]
         summary["aggregates"][str(n)] = {}
         for mode in modes:
             sub = [r for r in runs if r["n"] == n and r["mode"] == mode]
             sizes = [r["best_size"] for r in sub]
             vols = [r["best_total_d3"] for r in sub]
             cyc = [r["bls_cycles"] for r in sub]
+            grid_mean = []
+            grid_std = []
+            for gi in range(len(grid)):
+                vals = [r["grid_sizes"][gi] for r in sub]
+                grid_mean.append(round(statistics.mean(vals), 4))
+                grid_std.append(round(statistics.pstdev(vals), 4))
             summary["aggregates"][str(n)][mode] = {
                 "sizes": sizes,
                 "mean_size": round(statistics.mean(sizes), 4),
@@ -94,6 +133,9 @@ def main():
                 "max_size": max(sizes),
                 "mean_vol": round(statistics.mean(vols), 2),
                 "mean_cycles": round(statistics.mean(cyc), 1),
+                "time_grid": grid,
+                "grid_mean": grid_mean,
+                "grid_std": grid_std,
             }
 
     with open(out_json, "w", encoding="utf-8") as f:
