@@ -57,8 +57,8 @@ Every quaternary codebook over $\Sigma_4 = \{\text{A}, \text{C}, \text{G}, \text
 | **8** | **160** | **251** (251.582) | 56.15 | [`code`](codebooks/dna_s2/D4_n8_s2_size160.txt) · [`cert`](certificates/D4_n8_s2_ub251.json) | 14,696 | **87** | **135** (135.827) | 35.50 | [`code`](codebooks/dna_bio_s2/D4_n8_s2_size87.txt) · [`cert`](certificates/D4_bio_n8_s2_ub135.json) |
 | **9** | **408** | **776** (776.329) | 45.92 | [`code`](codebooks/dna_s2/D4_n9_s2_size408.txt) · [`cert`](certificates/D4_n9_s2_ub776.json.gz) | 98,784 | **234** | **452** (452.749) | 32.20 | [`code`](codebooks/dna_bio_s2/D4_n9_s2_size234.txt) · [`cert`](certificates/D4_bio_n9_s2_ub452.json.gz) |
 
-$^\star$Proven exact optimal with zero floating-point arithmetic ($\mathrm{LB} = \lfloor \sum a_y / B \rfloor$):
-- $D_4(4, 2) = 6$: $\sum a_y = 6{,}000{,}381{,}124$, $B = 1{,}000{,}000{,}000$ ([`D4_n4_s2_ub6.json`](certificates/D4_n4_s2_ub6.json))
+$^\star$Exact optimality certificates with zero floating-point arithmetic ($\mathrm{LB} = \lfloor \sum a_y / B \rfloor$):
+- $D_4(4, 2) = 6$ (reproducing the known optimum of Chee, Ge, & Ling, *SIAM J. Discrete Math.*, 2010): $\sum a_y = 6{,}000{,}381{,}124$, $B = 1{,}000{,}000{,}000$ ([`D4_n4_s2_ub6.json`](certificates/D4_n4_s2_ub6.json))
 - $D_4^{\mathrm{bio}}(4, 2) = 4$: $\sum a_y = 9{,}597{,}218{,}004$, $B = 2{,}399{,}304{,}501$ ([`D4_bio_n4_s2_ub4.json`](certificates/D4_bio_n4_s2_ub4.json))
 - $D_4^{\mathrm{bio}}(5, 2) = 8$: $\sum a_y = 27{,}430{,}868{,}712$, $B = 3{,}141{,}773{,}328$ ([`D4_bio_n5_s2_ub8.json`](certificates/D4_bio_n5_s2_ub8.json))
 
@@ -94,7 +94,7 @@ All 80 runs at $n = 18$ surpass the FunSearch baseline (`81`, 100%).
 HyperDel separates search/optimization from verification completely:
 
 1. **Codebooks ([`scripts/verify_del.py`](scripts/verify_del.py))**: Audits alphabet membership, optional `--max-run L` and `--gc-balanced` rules, strict uniqueness, exact $\binom{n}{s}$ deletion-ball disjointness, and exact $O(n^2)$ DP $\max_{u \neq v}\mathrm{LCS}(u,v) \le n - s - 1$ across all 29 codebooks.
-2. **Exact Integer Dual Certificates ([`scripts/verify_dual_cert.py`](scripts/verify_dual_cert.py) & [`src/verify_dual_cert.cpp`](src/verify_dual_cert.cpp))**: Two zero-floating-point, solver-independent verifiers (one pure Python standard library arbitrary-precision `int`, zero NumPy/floats; one standalone C++20/OpenMP binary sharing zero headers with `certify_ub.cpp`). Both check every candidate codeword $x \in X_{\mathrm{act}}$ and confirm $\sum_y a_y = \text{sum\_a}$, $\min_{x} \sum_{y \in \mathcal{D}_s(x)} a_y = B > 0$, and $\lfloor \text{sum\_a} / B \rfloor = \text{UB}$.
+2. **Exact Integer Dual Certificates ([`scripts/verify_dual_cert.py`](scripts/verify_dual_cert.py) & [`src/verify_dual_cert.cpp`](src/verify_dual_cert.cpp))**: Two zero-floating-point, solver-independent verifiers (one pure Python standard library arbitrary-precision `int`, zero NumPy/floats; one standalone C++20/OpenMP binary sharing zero headers with `certify_ub.cpp`). Both exhaustively check every candidate codeword $x \in X_{\mathrm{act}}$ (up to $2^{20}$ binary and $4^9$ DNA words) and confirm $\sum_y a_y = \text{sum\_a}$, $\min_{x} \sum_{y \in \mathcal{D}_s(x)} a_y = B > 0$, and $\lfloor \text{sum\_a} / B \rfloor = \text{UB}$.
 
 Verify all **29 codebooks and 19 exact integer certificates** in one command:
 
@@ -214,7 +214,7 @@ hyperdel-codes/
   author  = {Jin, Zhenting},
   title   = {HyperDel: Zero-Adjacency Bipartite Hypergraph Search for Multi-Deletion Codes},
   year    = {2026},
-  version = {1.0.0},
+  version = {1.0.1},
   url     = {https://github.com/nanfengking/hyperdel-codes}
 }
 ```
