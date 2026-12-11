@@ -254,52 +254,72 @@ static ForwardHypergraph build_hypergraph(const std::string& mode, int n, int th
 }
 
 struct DualCert {
-    uint64_t certified_ub = 0;
-    double dual_lp_ratio = 0.0;
-    double safe_ratio = 0.0;
-    double min_ball_weight = 0.0;
-    double total_weight = 0.0;
+    bool valid = false;
+    uint64_t certified_ub = std::numeric_limits<uint64_t>::max();
+    uint64_t B = 0;
+    uint64_t sum_a = 0;
+    double exact_ratio = std::numeric_limits<double>::infinity();
     double elapsed_s = 0.0;
+    std::vector<uint64_t> a;
 };
 
-static DualCert verify_exact_ld(const ForwardHypergraph& hg, const std::vector<double>& w, int threads) {
+static DualCert verify_exact_int(const ForwardHypergraph& hg, const std::vector<double>& w, int threads) {
     const uint32_t N = hg.N_active;
     const uint32_t M = hg.M;
-    std::vector<long double> w_safe(M);
-    long double total_w = 0.0L;
+    double w_max = 0.0;
     for (uint32_t y = 0; y < M; ++y) {
-        long double val = static_cast<long double>(w[y]);
-        if (!(val > 1e-15L)) val = 1e-15L;
-        w_safe[y] = val;
-        total_w += val;
+        if (w[y] > w_max) w_max = w[y];
+    }
+    if (!(w_max > 0.0) || !std::isfinite(w_max)) {
+        return DualCert{};
     }
 
-    long double min_cov = std::numeric_limits<long double>::infinity();
-    #pragma omp parallel num_threads(threads) reduction(min : min_cov)
+    std::vector<uint64_t> a(M, 0);
+    uint64_t g = 0;
+    for (uint32_t y = 0; y < M; ++y) {
+        double v = (w[y] > 0.0 && std::isfinite(w[y])) ? (w[y] / w_max) : 0.0;
+        long long qv = std::llround(1e9 * v);
+        uint64_t ay = (qv <= 0) ? 0ULL : static_cast<uint64_t>(qv);
+        a[y] = ay;
+        g = std::gcd(g, ay);
+    }
+    if (g == 0) return DualCert{};
+    if (g > 1) {
+        for (uint32_t y = 0; y < M; ++y) a[y] /= g;
+    }
+
+    __uint128_t sum_128 = 0;
+    for (uint32_t y = 0; y < M; ++y) sum_128 += a[y];
+    if (sum_128 == 0 || sum_128 > std::numeric_limits<uint64_t>::max()) {
+        std::cerr << "ERROR: integer dual sum_a overflow or zero!\n";
+        std::exit(1);
+    }
+    const uint64_t sum_a = static_cast<uint64_t>(sum_128);
+
+    uint64_t min_ball = std::numeric_limits<uint64_t>::max();
+    #pragma omp parallel num_threads(threads) reduction(min : min_ball)
     {
         #pragma omp for schedule(static)
         for (uint32_t i = 0; i < N; ++i) {
             uint64_t beg = hg.d_off[i];
             uint64_t end = hg.d_off[i + 1];
-            long double s = 0.0L;
-            for (uint64_t p = beg; p < end; ++p) s += w_safe[hg.d_data[p]];
-            if (s < min_cov) min_cov = s;
+            uint64_t s = 0;
+            for (uint64_t p = beg; p < end; ++p) s += a[hg.d_data[p]];
+            if (s < min_ball) min_ball = s;
         }
     }
 
-    if (!(min_cov > 0.0L)) {
-        std::cerr << "ERROR: zero min_cov during exact dual verification!\n";
-        std::exit(1);
+    if (min_ball == 0 || min_ball == std::numeric_limits<uint64_t>::max()) {
+        return DualCert{};
     }
 
-    const long double ratio = total_w / min_cov;
-    const long double safe_r = total_w / (min_cov * (1.0L - 1e-11L));
     DualCert res;
-    res.certified_ub = static_cast<uint64_t>(std::floor(safe_r));
-    res.dual_lp_ratio = static_cast<double>(ratio);
-    res.safe_ratio = static_cast<double>(safe_r);
-    res.min_ball_weight = static_cast<double>(min_cov);
-    res.total_weight = static_cast<double>(total_w);
+    res.valid = true;
+    res.B = min_ball;
+    res.sum_a = sum_a;
+    res.certified_ub = sum_a / min_ball;
+    res.exact_ratio = static_cast<double>(static_cast<long double>(sum_a) / static_cast<long double>(min_ball));
+    res.a = std::move(a);
     return res;
 }
 
@@ -342,7 +362,11 @@ static DualCert optimize_dual(const ForwardHypergraph& hg, int steps, int thread
 
     // Track global best weight vector across multiple initialization & update schedules
     std::vector<double> best_w(M, 1.0);
-    DualCert best_eval = verify_exact_ld(hg, best_w, threads);
+    DualCert best_eval = verify_exact_int(hg, best_w, threads);
+    if (!best_eval.valid) {
+        std::cerr << "ERROR: initial uniform dual certificate failed!\n";
+        std::exit(1);
+    }
 
     auto evaluate_cand = [&](const std::vector<double>& cand) {
         double tot = 0.0;
@@ -359,11 +383,14 @@ static DualCert optimize_dual(const ForwardHypergraph& hg, int steps, int thread
                 if (s < min_c) min_c = s;
             }
         }
+        if (!(min_c > 0.0)) return;
         double r = tot / min_c;
-        if (r < best_eval.dual_lp_ratio) {
-            DualCert exact = verify_exact_ld(hg, cand, threads);
-            if (exact.dual_lp_ratio < best_eval.dual_lp_ratio) {
-                best_eval = exact;
+        if (r < best_eval.exact_ratio * (1.0 + 1e-8) ||
+            static_cast<uint64_t>(std::floor(r)) < best_eval.certified_ub) {
+            DualCert exact = verify_exact_int(hg, cand, threads);
+            if (exact.valid && (exact.certified_ub < best_eval.certified_ub ||
+                (exact.certified_ub == best_eval.certified_ub && exact.exact_ratio < best_eval.exact_ratio))) {
+                best_eval = std::move(exact);
                 best_w = cand;
             }
         }
@@ -560,12 +587,54 @@ static DualCert optimize_dual(const ForwardHypergraph& hg, int steps, int thread
     return best_eval;
 }
 
+static std::string write_certificate_json(
+    const ForwardHypergraph& hg,
+    const DualCert& cert,
+    const std::string& cert_dir
+) {
+    if (cert_dir.empty()) return "";
+    fs::create_directories(cert_dir);
+    std::string prefix;
+    bool is_bio = false;
+    if (hg.mode == "binary_s3") {
+        prefix = "D2_n" + std::to_string(hg.n) + "_s3_ub" + std::to_string(cert.certified_ub);
+    } else if (hg.mode == "dna_s2") {
+        prefix = "D4_n" + std::to_string(hg.n) + "_s2_ub" + std::to_string(cert.certified_ub);
+    } else {
+        prefix = "D4_bio_n" + std::to_string(hg.n) + "_s2_ub" + std::to_string(cert.certified_ub);
+        is_bio = true;
+    }
+    fs::path out_path = fs::path(cert_dir) / (prefix + ".json");
+    std::ofstream cf(out_path);
+    cf << "{\n"
+       << "  \"mode\": \"" << hg.mode << "\",\n"
+       << "  \"q\": " << hg.q << ",\n"
+       << "  \"n\": " << hg.n << ",\n"
+       << "  \"s\": " << hg.s << ",\n"
+       << "  \"bio\": " << (is_bio ? "true" : "false") << ",\n"
+       << "  \"max_run\": " << (is_bio ? "2" : "null") << ",\n"
+       << "  \"gc_balanced\": " << (is_bio ? "true" : "false") << ",\n"
+       << "  \"N_active\": " << hg.N_active << ",\n"
+       << "  \"M_subseq\": " << hg.M << ",\n"
+       << "  \"B\": " << cert.B << ",\n"
+       << "  \"sum_a\": " << cert.sum_a << ",\n"
+       << "  \"certified_ub\": " << cert.certified_ub << ",\n"
+       << "  \"a\": [";
+    for (size_t i = 0; i < cert.a.size(); ++i) {
+        if (i > 0) cf << ",";
+        cf << cert.a[i];
+    }
+    cf << "]\n}\n";
+    cf.close();
+    return out_path.string();
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     if (argc < 6) {
         std::cerr << "Usage: " << argv[0]
-                  << " <mode: binary_s3|dna_s2|dna_bio_s2> <n_min> <n_max> <steps> <threads> [out_json]\n";
+                  << " <mode: binary_s3|dna_s2|dna_bio_s2> <n_min> <n_max> <steps> <threads> [out_json] [cert_dir]\n";
         return 2;
     }
     std::string mode = argv[1];
@@ -573,7 +642,8 @@ int main(int argc, char** argv) {
     int n_max = std::atoi(argv[3]);
     int steps = std::atoi(argv[4]);
     int threads = std::atoi(argv[5]);
-    std::string out_json = (argc >= 7) ? argv[6] : ("results/" + mode + "_dual_ub.json");
+    std::string out_json = (argc >= 7 && argv[6][0] != '\0') ? argv[6] : ("results/" + mode + "_dual_ub.json");
+    std::string cert_dir = (argc >= 8) ? argv[7] : "";
     if (threads < 1) threads = 1;
 
     std::ofstream jf;
@@ -591,10 +661,12 @@ int main(int argc, char** argv) {
 
         ForwardHypergraph hg = build_hypergraph(mode, n, threads);
         DualCert cert = optimize_dual(hg, cur_steps, threads);
+        std::string cert_path = write_certificate_json(hg, cert, cert_dir);
 
         std::cout << std::fixed << std::setprecision(4)
-                  << "  -> CERTIFIED | mode=" << mode << " q=" << hg.q << " n=" << n << " s=" << hg.s
-                  << " | dual_LP_ratio=" << cert.dual_lp_ratio
+                  << "  -> CERTIFIED INT | mode=" << mode << " q=" << hg.q << " n=" << n << " s=" << hg.s
+                  << " | exact_ratio=" << cert.exact_ratio
+                  << " (sum_a=" << cert.sum_a << " / B=" << cert.B << ")"
                   << " | certified_UB=" << cert.certified_ub
                   << " (" << std::setprecision(2) << cert.elapsed_s << "s)\n"
                   << std::flush;
@@ -613,10 +685,10 @@ int main(int argc, char** argv) {
             << "    \"M\": " << hg.M << ",\n"
             << "    \"nnz\": " << hg.d_off[hg.N_active] << ",\n"
             << "    \"certified_ub\": " << cert.certified_ub << ",\n"
-            << "    \"dual_lp_ratio\": " << std::setprecision(6) << cert.dual_lp_ratio << ",\n"
-            << "    \"safe_ratio\": " << std::setprecision(6) << cert.safe_ratio << ",\n"
-            << "    \"min_ball_weight\": " << std::setprecision(9) << cert.min_ball_weight << ",\n"
-            << "    \"total_weight\": " << std::setprecision(6) << cert.total_weight << ",\n"
+            << "    \"B\": " << cert.B << ",\n"
+            << "    \"sum_a\": " << cert.sum_a << ",\n"
+            << "    \"exact_ratio\": " << std::setprecision(6) << cert.exact_ratio << ",\n"
+            << "    \"cert_file\": \"" << cert_path << "\",\n"
             << "    \"elapsed_s\": " << std::setprecision(2) << cert.elapsed_s << "\n"
             << "  }";
         json_buf += oss.str();
@@ -626,6 +698,6 @@ int main(int argc, char** argv) {
     jf.open(out_json);
     jf << json_buf;
     jf.close();
-    std::cout << "Saved certified dual bounds to " << out_json << "\n";
+    std::cout << "Saved exact integer certified dual bounds to " << out_json << "\n";
     return 0;
 }

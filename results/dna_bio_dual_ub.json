@@ -9,11 +9,11 @@
     "M": 16,
     "nnz": 456,
     "certified_ub": 4,
-    "dual_lp_ratio": 4.000000,
-    "safe_ratio": 4.000000,
-    "min_ball_weight": 4.000000000,
-    "total_weight": 16.000000,
-    "elapsed_s": 1.05
+    "B": 2399304501,
+    "sum_a": 9597218004,
+    "exact_ratio": 4.0,
+    "cert_file": "certificates/D4_bio_n4_s2_ub4.json",
+    "elapsed_s": 0.39
   },
   {
     "mode": "dna_bio_s2",
@@ -25,11 +25,11 @@
     "M": 64,
     "nnz": 4448,
     "certified_ub": 8,
-    "dual_lp_ratio": 8.730892,
-    "safe_ratio": 8.730892,
-    "min_ball_weight": 7.330293385,
-    "total_weight": 64.000000,
-    "elapsed_s": 1.00
+    "B": 3141773328,
+    "sum_a": 27430868712,
+    "exact_ratio": 8.731015,
+    "cert_file": "certificates/D4_bio_n5_s2_ub8.json",
+    "elapsed_s": 0.39
   },
   {
     "mode": "dna_bio_s2",
@@ -41,11 +41,11 @@
     "M": 256,
     "nnz": 12904,
     "certified_ub": 19,
-    "dual_lp_ratio": 19.816667,
-    "safe_ratio": 19.816667,
-    "min_ball_weight": 12.918418933,
-    "total_weight": 256.000000,
-    "elapsed_s": 1.09
+    "B": 1421061304,
+    "sum_a": 28166722638,
+    "exact_ratio": 19.820906,
+    "cert_file": "certificates/D4_bio_n6_s2_ub19.json",
+    "elapsed_s": 0.41
   },
   {
     "mode": "dna_bio_s2",
@@ -57,11 +57,11 @@
     "M": 1024,
     "nnz": 115312,
     "certified_ub": 58,
-    "dual_lp_ratio": 58.676279,
-    "safe_ratio": 58.676279,
-    "min_ball_weight": 17.451685957,
-    "total_weight": 1024.000000,
-    "elapsed_s": 1.53
+    "B": 5376887764,
+    "sum_a": 315293997412,
+    "exact_ratio": 58.638754,
+    "cert_file": "certificates/D4_bio_n7_s2_ub58.json",
+    "elapsed_s": 0.52
   },
   {
     "mode": "dna_bio_s2",
@@ -73,11 +73,11 @@
     "M": 4096,
     "nnz": 297128,
     "certified_ub": 135,
-    "dual_lp_ratio": 135.856135,
-    "safe_ratio": 135.856135,
-    "min_ball_weight": 30.149540252,
-    "total_weight": 4096.000000,
-    "elapsed_s": 2.63
+    "B": 3719236673,
+    "sum_a": 505171936400,
+    "exact_ratio": 135.826779,
+    "cert_file": "certificates/D4_bio_n8_s2_ub135.json",
+    "elapsed_s": 0.92
   },
   {
     "mode": "dna_bio_s2",
@@ -89,10 +89,10 @@
     "M": 16384,
     "nnz": 2538320,
     "certified_ub": 452,
-    "dual_lp_ratio": 452.749160,
-    "safe_ratio": 452.749160,
-    "min_ball_weight": 36.187808730,
-    "total_weight": 16384.000000,
-    "elapsed_s": 4.17
+    "B": 5670066332,
+    "sum_a": 2567117767760,
+    "exact_ratio": 452.74916,
+    "cert_file": "certificates/D4_bio_n9_s2_ub452.json.gz",
+    "elapsed_s": 1.33
   }
 ]

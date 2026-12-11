@@ -3,6 +3,8 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VERIFIER="$ROOT_DIR/scripts/verify_del.py"
+PY_CERT_VERIFIER="$ROOT_DIR/scripts/verify_dual_cert.py"
+CPP_CERT_VERIFIER="$ROOT_DIR/bin/verify_dual_cert"
 
 count=0
 verify_dir() {
@@ -50,3 +52,37 @@ if [[ "$count" -eq 0 ]]; then
     exit 1
 fi
 echo "ALL $count CODEBOOKS PASSED INDEPENDENT VERIFICATION!"
+
+# Dual LP integer certificate verification
+CERT_DIR="$ROOT_DIR/certificates"
+if [[ -d "$CERT_DIR" ]]; then
+    echo "=== Verifying Exact Optimality Certificates via Pure-Python Arb-Int Verifier ==="
+    py_cnt=0
+    shopt -s nullglob
+    py_certs=("$CERT_DIR"/D4_n[4567]_s2_ub*.json "$CERT_DIR"/D4_bio_n[4567]_s2_ub*.json)
+    shopt -u nullglob
+    for cf in "${py_certs[@]}"; do
+        python3 "$PY_CERT_VERIFIER" "$cf"
+        py_cnt=$((py_cnt + 1))
+    done
+
+    if [[ ! -x "$CPP_CERT_VERIFIER" ]]; then
+        echo "Building standalone integer certificate verifier bin/verify_dual_cert..."
+        make -C "$ROOT_DIR" bin/verify_dual_cert >/dev/null
+    fi
+
+    echo "=== Verifying All Dual LP Integer Certificates via Independent C++ Exact-Int Verifier ==="
+    cert_cnt=0
+    shopt -s nullglob
+    all_certs=("$CERT_DIR"/*.json "$CERT_DIR"/*.json.gz)
+    shopt -u nullglob
+    for cf in "${all_certs[@]}"; do
+        if [[ "$cf" == *.gz ]]; then
+            gzip -dc "$cf" | "$CPP_CERT_VERIFIER" -
+        else
+            "$CPP_CERT_VERIFIER" "$cf"
+        fi
+        cert_cnt=$((cert_cnt + 1))
+    done
+    echo "ALL $cert_cnt CERTIFICATES PASSED EXACT INTEGER VERIFICATION ($py_cnt also verified in pure Python)!"
+fi

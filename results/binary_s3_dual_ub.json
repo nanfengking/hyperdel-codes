@@ -9,11 +9,11 @@
     "M": 2048,
     "nnz": 962560,
     "certified_ub": 38,
-    "dual_lp_ratio": 38.639516,
-    "safe_ratio": 38.639516,
-    "min_ball_weight": 53.002734408,
-    "total_weight": 2048.000000,
-    "elapsed_s": 0.78
+    "B": 996272767,
+    "sum_a": 38361497316,
+    "exact_ratio": 38.505014,
+    "cert_file": "certificates/D2_n14_s3_ub38.json",
+    "elapsed_s": 0.66
   },
   {
     "mode": "binary_s3",
@@ -25,11 +25,11 @@
     "M": 4096,
     "nnz": 2359296,
     "certified_ub": 61,
-    "dual_lp_ratio": 61.748040,
-    "safe_ratio": 61.748040,
-    "min_ball_weight": 66.334089205,
-    "total_weight": 4096.000000,
-    "elapsed_s": 1.43
+    "B": 997949424,
+    "sum_a": 61413752556,
+    "exact_ratio": 61.539945,
+    "cert_file": "certificates/D2_n15_s3_ub61.json",
+    "elapsed_s": 1.27
   },
   {
     "mode": "binary_s3",
@@ -41,11 +41,11 @@
     "M": 8192,
     "nnz": 5709824,
     "certified_ub": 99,
-    "dual_lp_ratio": 99.995701,
-    "safe_ratio": 99.995701,
-    "min_ball_weight": 81.923521889,
-    "total_weight": 8192.000000,
-    "elapsed_s": 3.70
+    "B": 998373653,
+    "sum_a": 99553454130,
+    "exact_ratio": 99.715626,
+    "cert_file": "certificates/D2_n16_s3_ub99.json.gz",
+    "elapsed_s": 2.51
   },
   {
     "mode": "binary_s3",
@@ -56,12 +56,12 @@
     "N": 131072,
     "M": 16384,
     "nnz": 13664256,
-    "certified_ub": 164,
-    "dual_lp_ratio": 164.274234,
-    "safe_ratio": 164.274234,
-    "min_ball_weight": 99.735665134,
-    "total_weight": 16384.000000,
-    "elapsed_s": 9.46
+    "certified_ub": 163,
+    "B": 999932926,
+    "sum_a": 163879599998,
+    "exact_ratio": 163.890593,
+    "cert_file": "certificates/D2_n17_s3_ub163.json.gz",
+    "elapsed_s": 8.89
   },
   {
     "mode": "binary_s3",
@@ -72,12 +72,12 @@
     "N": 262144,
     "M": 32768,
     "nnz": 32374784,
-    "certified_ub": 274,
-    "dual_lp_ratio": 274.302330,
-    "safe_ratio": 274.302330,
-    "min_ball_weight": 119.459430125,
-    "total_weight": 32768.000000,
-    "elapsed_s": 21.02
+    "certified_ub": 273,
+    "B": 996104918,
+    "sum_a": 272721808878,
+    "exact_ratio": 273.788237,
+    "cert_file": "certificates/D2_n18_s3_ub273.json.gz",
+    "elapsed_s": 34.23
   },
   {
     "mode": "binary_s3",
@@ -89,11 +89,11 @@
     "M": 65536,
     "nnz": 76021760,
     "certified_ub": 464,
-    "dual_lp_ratio": 464.059486,
-    "safe_ratio": 464.059486,
-    "min_ball_weight": 141.223274103,
-    "total_weight": 65536.000000,
-    "elapsed_s": 29.17
+    "B": 991697682,
+    "sum_a": 460206718722,
+    "exact_ratio": 464.059488,
+    "cert_file": "certificates/D2_n19_s3_ub464.json.gz",
+    "elapsed_s": 18.25
   },
   {
     "mode": "binary_s3",
@@ -105,10 +105,10 @@
     "M": 131072,
     "nnz": 177078272,
     "certified_ub": 791,
-    "dual_lp_ratio": 791.100054,
-    "safe_ratio": 791.100054,
-    "min_ball_weight": 165.683214535,
-    "total_weight": 131072.000000,
-    "elapsed_s": 62.84
+    "B": 998789812,
+    "sum_a": 790142674218,
+    "exact_ratio": 791.100054,
+    "cert_file": "certificates/D2_n20_s3_ub791.json.gz",
+    "elapsed_s": 40.24
   }
 ]

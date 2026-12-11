@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Controlled cold-start multi-seed ablation harness with anytime trajectories for solver_s3."""
+"""Controlled cold-start 20-seed ablation harness with anytime trajectories for solver_s3."""
 
 import json
 import os
@@ -43,12 +43,26 @@ def main():
         shutil.rmtree(tmp_root)
     os.makedirs(tmp_root, exist_ok=True)
 
+    seeds_20 = [101 * k for k in range(1, 21)]
     runs = []
     modes = ["full", "no_sym", "no_lns", "no_xover"]
     schedule = {
-        17: {"seconds": 25, "seeds": [101, 202, 303, 404, 505], "grid": [0.5, 1.0, 2.0, 3.0, 5.0, 8.0, 12.0, 16.0, 20.0, 25.0]},
-        18: {"seconds": 40, "seeds": [101, 202, 303], "grid": [1.0, 2.0, 4.0, 6.0, 10.0, 15.0, 20.0, 25.0, 32.0, 40.0]},
+        17: {
+            "seconds": 12,
+            "seeds": seeds_20,
+            "grid": [0.5, 1.0, 2.0, 3.0, 5.0, 8.0, 10.0, 12.0],
+            "target_threshold": 60,
+        },
+        18: {
+            "seconds": 20,
+            "seeds": seeds_20,
+            "grid": [1.0, 2.0, 4.0, 6.0, 8.0, 10.0, 13.0, 16.0, 20.0],
+            "target_threshold": 86,
+        },
     }
+
+    total_runs = sum(len(cfg["seeds"]) * len(modes) for cfg in schedule.values())
+    done_runs = 0
 
     for n, cfg in schedule.items():
         seconds = cfg["seconds"]
@@ -99,49 +113,63 @@ def main():
                     "grid_sizes": curve,
                 }
                 runs.append(rec)
+                done_runs += 1
                 print(
-                    f"[ABL] n={n} t={seconds}s mode={mode:8s} seed={seed_off} -> size={best_size} "
-                    f"vol={best_vol} cycles={bls_cycles} lns={lns_calls} ({elapsed:.2f}s) VERIFIED OK",
+                    f"[ABL {done_runs:3d}/{total_runs}] n={n} t={seconds}s mode={mode:8s} seed={seed_off:4d} "
+                    f"-> size={best_size} vol={best_vol} cycles={bls_cycles} lns={lns_calls} ({elapsed:.2f}s) VERIFIED OK",
                     flush=True,
                 )
 
     summary = {
         "threads": 24,
+        "total_runs_verified": len(runs),
         "schedule": {str(n): cfg for n, cfg in schedule.items()},
         "runs": runs,
         "aggregates": {},
     }
     for n, cfg in schedule.items():
         grid = cfg["grid"]
+        thresh = cfg["target_threshold"]
         summary["aggregates"][str(n)] = {}
         for mode in modes:
             sub = [r for r in runs if r["n"] == n and r["mode"] == mode]
             sizes = [r["best_size"] for r in sub]
             vols = [r["best_total_d3"] for r in sub]
             cyc = [r["bls_cycles"] for r in sub]
+            n_seeds = len(sub)
+            succ_cnt = sum(1 for s in sizes if s >= thresh)
             grid_mean = []
             grid_std = []
             for gi in range(len(grid)):
                 vals = [r["grid_sizes"][gi] for r in sub]
                 grid_mean.append(round(statistics.mean(vals), 4))
                 grid_std.append(round(statistics.pstdev(vals), 4))
-            summary["aggregates"][str(n)][mode] = {
+            agg = {
+                "n_seeds": n_seeds,
                 "sizes": sizes,
                 "mean_size": round(statistics.mean(sizes), 4),
                 "std_size": round(statistics.pstdev(sizes), 4),
                 "min_size": min(sizes),
                 "max_size": max(sizes),
+                "target_threshold": thresh,
+                "success_count": succ_cnt,
+                "success_rate_pct": round(100.0 * succ_cnt / n_seeds, 2),
                 "mean_vol": round(statistics.mean(vols), 2),
                 "mean_cycles": round(statistics.mean(cyc), 1),
                 "time_grid": grid,
                 "grid_mean": grid_mean,
                 "grid_std": grid_std,
             }
+            if n == 18:
+                beat_cnt = sum(1 for s in sizes if s > 81)
+                agg["beat_funsearch_count"] = beat_cnt
+                agg["beat_funsearch_pct"] = round(100.0 * beat_cnt / n_seeds, 2)
+            summary["aggregates"][str(n)][mode] = agg
 
     with open(out_json, "w", encoding="utf-8") as f:
         json.dump(summary, f, indent=2)
     shutil.rmtree(tmp_root, ignore_errors=True)
-    print(f"Saved ablation summary to {out_json}")
+    print(f"Saved {len(runs)} verified ablation runs -> {out_json}")
 
 
 if __name__ == "__main__":

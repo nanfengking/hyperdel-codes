@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "If you use this software, codebooks, or exact integer dual certificates, please cite it as below."
+title: "HyperDel: Zero-Adjacency Bipartite Hypergraph Search for Multi-Deletion Codes"
+type: software
+version: 1.0.0
+date-released: 2026-12-11
+license: MIT
+repository-code: "https://github.com/nanfengking/hyperdel-codes"
+authors:
+  - family-names: "Jin"
+    given-names: "Zhenting"
+    email: "jinzt1924@mails.jlu.edu.cn"
+    affiliation: "College of Electronic Science and Engineering and College of Integrated Circuits, Jilin University"
+keywords:
+  - deletion-correcting codes
+  - DNA data storage
+  - independent set
+  - hypergraph matching
+  - dual linear programming certificates
